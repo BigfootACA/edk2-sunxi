@@ -17,9 +17,12 @@
 #include <IndustryStandard/Tpm2Acpi.h>
 #include <Library/ArmSmcLib.h>
 #include <Library/FdtHelperLib.h>
+#include <Library/UefiBootServicesTableLib.h>
+#include <Protocol/OpteeRawFsArea.h>
 
 #define FTPM_HID   "MSFT0101"
 #define FTPM_NAME  "TPM0"
+#define RAWFS_COMPATIBLE  "edk2-sunxi,optee-rawfs"
 
 #define OPTEE_SMC_CALLS_UID  0xBF00FF01
 
@@ -115,8 +118,9 @@ FtpmRead (
   OUT UINT32      *SmcId
   )
 {
-  CONST UINT32 *Prop;
-  INT32        Length;
+  CONST UINT32               *Prop;
+  INT32                      Length, RawFsNode;
+  OPTEE_RAWFS_AREA_PROTOCOL  *Area;
 
   if (!FdtHelperIsAvailable (Fdt, Node) ||
       EFI_ERROR (AcpiDtGetReg (Fdt, Node, 0, Base, Size)) ||
@@ -129,7 +133,28 @@ FtpmRead (
     return EFI_NOT_FOUND;
   }
   *SmcId = fdt32_to_cpu (*Prop);
-  return OpteePresent () ? EFI_SUCCESS : EFI_UNSUPPORTED;
+  if (!OpteePresent ()) {
+    return EFI_UNSUPPORTED;
+  }
+
+  //
+  // With a rawfs node in the tree, OP-TEE runs the fTPM with deferred NV
+  // (CFG_FTPM_CRB_NV_DEFERRED): CRB commands fail until the supplicant
+  // mounts the raw area and opens the fTPM TA session. Match
+  // Tpm2DeviceLibOpteeCrb and OpteeRawFs: do not publish MSFT0101/TPM2
+  // unless the supplicant is running.
+  //
+  RawFsNode = FdtNodeOffsetByCompatible (Fdt, -1, RAWFS_COMPATIBLE);
+  if ((RawFsNode >= 0) && FdtHelperIsAvailable (Fdt, RawFsNode)) {
+    if (EFI_ERROR (gBS->LocateProtocol (&gOpteeRawFsAreaProtocolGuid, NULL, (VOID **)&Area)) ||
+        (Area->Revision < OPTEE_RAWFS_AREA_REVISION))
+    {
+      DEBUG ((DEBUG_INFO, "%a: fTPM NV supplicant not running; %a not published\n", __func__, FTPM_NAME));
+      return EFI_UNSUPPORTED;
+    }
+  }
+
+  return EFI_SUCCESS;
 }
 
 STATIC
