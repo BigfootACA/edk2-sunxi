@@ -25,11 +25,15 @@
 #include <Library/NonDiscoverableDeviceRegistrationLib.h>
 #include <Library/TimerLib.h>
 #include <Library/UefiBootServicesTableLib.h>
+#include <Library/UefiLib.h>
+#include <Protocol/NonDiscoverableDevice.h>
+#include <Protocol/UfsDeviceConfig.h>
 #include <Protocol/UfsHostControllerPlatform.h>
 
 //
 // Allwinner wrapper registers in the UFS register window (BSP ufshci-sunxi.h).
 //
+#define UFS_HC_ENABLE_OFFSET        0x034
 #define UFS_CFG                     0x200
 #define   UFS_CFG_SRAM_INIT_DONE    BIT24
 #define   UFS_CFG_SRAM_BYPASS       BIT20
@@ -60,6 +64,9 @@ typedef struct {
   CONST VOID    *Fdt;
   CHAR8         Path[128];
   UINTN         Base;
+  EFI_HANDLE    PlatformHandle;
+  EFI_HANDLE    DeviceHandle;
+  BOOLEAN       Initialized;
 } SUN60I_UFS;
 
 STATIC SUN60I_UFS  mUfs;
@@ -351,6 +358,83 @@ HostInit (
 
 STATIC
 VOID
+HostDisable (
+  VOID
+  )
+{
+  MmioWrite32 (mUfs.Base + UFS_HC_ENABLE_OFFSET, 0);
+  MmioAnd32 (mUfs.Base + UFS_CFG, ~UFS_CFG_HW_RST_N);
+
+  Reset ("phy_rst", TRUE);
+  Reset ("controller_rst", TRUE);
+  Reset ("axi_rst", TRUE);
+  Reset ("ahb_rst", TRUE);
+
+  Clock ("dcxo_ufs_gating", FALSE);
+  Clock ("axi_clk_gate", FALSE);
+  Clock ("ahb_gate", FALSE);
+  Clock ("cfg_clk_gate", FALSE);
+}
+
+STATIC
+VOID
+EFIAPI
+OnReadyToBoot (
+  IN EFI_EVENT  Event,
+  IN VOID       *Context
+  )
+{
+  VOID        *DevConfig;
+  VOID        *NonDisc;
+  EFI_STATUS  Status;
+
+  gBS->CloseEvent (Event);
+
+  if (!mUfs.Initialized) {
+    return;
+  }
+
+  Status = gBS->LocateProtocol (&gEfiUfsDeviceConfigProtocolGuid, NULL, &DevConfig);
+  if (!EFI_ERROR (Status)) {
+    return;
+  }
+
+  if (mUfs.DeviceHandle != NULL) {
+    gBS->DisconnectController (mUfs.DeviceHandle, NULL, NULL);
+    Status = gBS->HandleProtocol (
+                    mUfs.DeviceHandle,
+                    &gEdkiiNonDiscoverableDeviceProtocolGuid,
+                    &NonDisc
+                    );
+    if (!EFI_ERROR (Status) && (NonDisc != NULL)) {
+      gBS->UninstallMultipleProtocolInterfaces (
+             mUfs.DeviceHandle,
+             &gEdkiiNonDiscoverableDeviceProtocolGuid,
+             NonDisc,
+             NULL
+             );
+    }
+
+    mUfs.DeviceHandle = NULL;
+  }
+
+  if (mUfs.PlatformHandle != NULL) {
+    gBS->UninstallMultipleProtocolInterfaces (
+           mUfs.PlatformHandle,
+           &gEdkiiUfsHcPlatformProtocolGuid,
+           &mPlatform,
+           NULL
+           );
+    mUfs.PlatformHandle = NULL;
+  }
+
+  HostDisable ();
+  mUfs.Initialized = FALSE;
+  DEBUG ((DEBUG_INFO, "%a: no UFS device detected; disabled %a\n", __func__, mUfs.Path));
+}
+
+STATIC
+VOID
 EFIAPI
 UfsReady (
   IN CONST VOID  *Fdt,
@@ -363,7 +447,7 @@ UfsReady (
   CONST CHAR8 *CONST      Supplies[] = { "vcc", "vccq", "vccq2" };
   FDT_REGULATOR_PROTOCOL  *Regulator;
   UINTN                   Index;
-  EFI_HANDLE              Handle;
+  EFI_EVENT               ReadyToBoot;
   EFI_STATUS              Status;
 
   if (EFI_ERROR (FdtHelperGetReg (Fdt, Node, 0, &Base, &Size))) {
@@ -390,21 +474,33 @@ UfsReady (
     return;
   }
 
-  Handle = NULL;
-  Status = gBS->InstallMultipleProtocolInterfaces (&Handle, &gEdkiiUfsHcPlatformProtocolGuid, &mPlatform, NULL);
+  mUfs.PlatformHandle = NULL;
+  Status = gBS->InstallMultipleProtocolInterfaces (&mUfs.PlatformHandle, &gEdkiiUfsHcPlatformProtocolGuid, &mPlatform, NULL);
   if (EFI_ERROR (Status)) {
+    HostDisable ();
     return;
   }
 
+  mUfs.DeviceHandle = NULL;
   Status = RegisterNonDiscoverableMmioDevice (
              NonDiscoverableDeviceTypeUfs,
              NonDiscoverableDeviceDmaTypeNonCoherent,
              NULL,
-             NULL,
+             &mUfs.DeviceHandle,
              1,
              Base,
              Size
              );
+  if (EFI_ERROR (Status)) {
+    gBS->UninstallMultipleProtocolInterfaces (mUfs.PlatformHandle, &gEdkiiUfsHcPlatformProtocolGuid, &mPlatform, NULL);
+    mUfs.PlatformHandle = NULL;
+    HostDisable ();
+    DEBUG ((DEBUG_ERROR, "%a: %a @ 0x%lx register failed: %r\n", __func__, mUfs.Path, Base, Status));
+    return;
+  }
+
+  mUfs.Initialized = TRUE;
+  (VOID)EfiCreateEventReadyToBootEx (TPL_CALLBACK, OnReadyToBoot, NULL, &ReadyToBoot);
   DEBUG ((DEBUG_INFO, "%a: %a @ 0x%lx registered: %r\n", __func__, mUfs.Path, Base, Status));
 }
 

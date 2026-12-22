@@ -35,9 +35,12 @@
   TimerLib
   UefiBootServicesTableLib
   UefiDriverEntryPoint
+  UefiLib
 
 [Protocols]
-  gEdkiiUfsHcPlatformProtocolGuid   ## PRODUCES
+  gEdkiiUfsHcPlatformProtocolGuid        ## PRODUCES
+  gEfiUfsDeviceConfigProtocolGuid        ## SOMETIMES_CONSUMES
+  gEdkiiNonDiscoverableDeviceProtocolGuid ## SOMETIMES_CONSUMES
 
 [Depex]
   TRUE
