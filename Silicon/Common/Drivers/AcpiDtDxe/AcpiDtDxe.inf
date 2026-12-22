@@ -122,6 +122,8 @@
   gCpuPerfHandoffProtocolGuid                   ## SOMETIMES_CONSUMES
   gFdtRegulatorProtocolGuid                     ## SOMETIMES_CONSUMES
   gOpteeRawFsAreaProtocolGuid                   ## SOMETIMES_CONSUMES
+  gEfiUfsDeviceConfigProtocolGuid               ## SOMETIMES_CONSUMES
+  gEdkiiUfsHostControllerProtocolGuid           ## SOMETIMES_CONSUMES
 
 [Guids]
   gEfiEventReadyToBootGuid

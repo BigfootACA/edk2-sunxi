@@ -11,6 +11,9 @@
 #include "AcpiTablesDxe.h"
 #include "AcpiDt.h"
 #include "Dsdt.h"
+#include <Library/UefiBootServicesTableLib.h>
+#include <Protocol/UfsDeviceConfig.h>
+#include <Protocol/UfsHostController.h>
 
 #define UFS_DEVICE_NAME     "DEV0"
 #define UFS_DEVICE_ADDRESS  0x08
@@ -43,6 +46,61 @@ UfsHid (
 }
 
 STATIC
+BOOLEAN
+UfsDevicePresent (
+  IN CONST VOID  *Fdt,
+  IN INT32       Node
+  )
+{
+  UINT64                           Base;
+  UINT64                           Size;
+  EFI_STATUS                       Status;
+  UINTN                            Count;
+  EFI_HANDLE                       *Handles;
+  UINTN                            Index;
+  EDKII_UFS_HOST_CONTROLLER_PROTOCOL  *UfsHc;
+  UINTN                            MmioBar;
+  BOOLEAN                          Found;
+
+  if (EFI_ERROR (AcpiDtGetReg (Fdt, Node, 0, &Base, &Size))) {
+    return FALSE;
+  }
+
+  Handles = NULL;
+  Count   = 0;
+  Status  = gBS->LocateHandleBuffer (
+                   ByProtocol,
+                   &gEfiUfsDeviceConfigProtocolGuid,
+                   NULL,
+                   &Count,
+                   &Handles
+                   );
+  if (EFI_ERROR (Status) || (Count == 0) || (Handles == NULL)) {
+    return FALSE;
+  }
+
+  Found = FALSE;
+  for (Index = 0; Index < Count; Index++) {
+    Status = gBS->HandleProtocol (
+                    Handles[Index],
+                    &gEdkiiUfsHostControllerProtocolGuid,
+                    (VOID **)&UfsHc
+                    );
+    if (!EFI_ERROR (Status) && (UfsHc != NULL)) {
+      if (!EFI_ERROR (UfsHc->GetUfsHcMmioBar (UfsHc, &MmioBar)) &&
+          ((UINT64)MmioBar == Base))
+      {
+        Found = TRUE;
+        break;
+      }
+    }
+  }
+
+  FreePool (Handles);
+  return Found;
+}
+
+STATIC
 VOID
 UfsAdd (
   IN OUT AML_BUFFER          *Scope,
@@ -56,6 +114,10 @@ UfsAdd (
   CONST CHAR8 *Hid = UfsHid (Context->Fdt, Node);
 
   if (!Hid) return;
+  if (!UfsDevicePresent (Context->Fdt, Node)) {
+    DEBUG ((DEBUG_INFO, "%a: %a: no UFS device detected; not published\n", __func__, fdt_get_name (Context->Fdt, Node, NULL)));
+    return;
+  }
   if (!DsdtDeviceName (Name, "UFS", "UF", Index)) return;
   AmlBufferInit (&Resources);
   if (EFI_ERROR (DsdtAddRegisterSpan (&Resources, Context->Fdt, Node)) ||
