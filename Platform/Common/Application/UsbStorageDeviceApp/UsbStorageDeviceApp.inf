@@ -1,0 +1,57 @@
+## @file
+#  "USB Storage Device": expose a whole medium to a USB host through the USB
+#  storage device driver (CommonPkg UsbStorageDeviceDxe), on a USB
+#  peripheral controller of the user's choice. HII forms (form browser).
+#  Boot option, hot key m.
+#
+#  Copyright (c) 2026, edk2-sunxi contributors. All rights reserved.<BR>
+#  SPDX-License-Identifier: GPL-2.0-or-later
+##
+
+[Defines]
+  INF_VERSION                    = 1.30
+  BASE_NAME                      = UsbStorageDeviceApp
+  FILE_GUID                      = a1140dba-51c5-4ca4-8b4b-06832249db55
+  MODULE_TYPE                    = UEFI_APPLICATION
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = UsbStorageDeviceAppEntryPoint
+
+[Sources]
+  UsbStorageDeviceApp.c
+  UsbStorageDeviceAppHii.h
+  UsbStorageDeviceAppStrings.uni
+  UsbStorageDeviceAppVfr.vfr
+
+[Packages]
+  MdePkg/MdePkg.dec
+  MdeModulePkg/MdeModulePkg.dec
+  Silicon/Common/CommonPkg.dec
+
+[LibraryClasses]
+  BaseLib
+  BaseMemoryLib
+  DevicePathLib
+  FdtHelperLib
+  FdtLib
+  HiiLib
+  MemoryAllocationLib
+  PrintLib
+  TimerLib
+  UefiApplicationEntryPoint
+  UefiBootServicesTableLib
+  UefiHiiServicesLib
+  UefiLib
+
+[Guids]
+  gEfiIfrTianoGuid                          ## CONSUMES  ## GUID (label opcodes)
+
+[Protocols]
+  gEfiBlockIoProtocolGuid                   ## CONSUMES
+  gEfiDevicePathProtocolGuid                ## PRODUCES
+  gEfiExtScsiPassThruProtocolGuid           ## CONSUMES  ## whole devices
+  gEfiFirmwareVolume2ProtocolGuid           ## CONSUMES  ## driver names
+  gEfiFormBrowser2ProtocolGuid              ## CONSUMES
+  gEfiHiiConfigAccessProtocolGuid           ## PRODUCES
+  gEfiShellParametersProtocolGuid           ## SOMETIMES_CONSUMES  ## command line mode
+  gEfiUsbFunctionIoProtocolGuid             ## CONSUMES
+  gUsbStorageDeviceProtocolGuid             ## CONSUMES

@@ -1,0 +1,26 @@
+## @file
+#  Synopsys DesignWare HDMI TX controller, generic part.
+#
+#  Copyright (c) 2026, edk2-sunxi contributors. All rights reserved.<BR>
+#  SPDX-License-Identifier: GPL-2.0-or-later
+##
+
+[Defines]
+  INF_VERSION                    = 1.30
+  BASE_NAME                      = DwHdmiLib
+  FILE_GUID                      = e25345de-2db0-47ca-9cdd-216cd81df8e6
+  MODULE_TYPE                    = BASE
+  VERSION_STRING                 = 1.0
+  LIBRARY_CLASS                  = DwHdmiLib
+
+[Sources]
+  DwHdmiLib.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  Silicon/Synopsys/DesignWare/DesignWare.dec
+
+[LibraryClasses]
+  DebugLib
+  IoLib
+  TimerLib

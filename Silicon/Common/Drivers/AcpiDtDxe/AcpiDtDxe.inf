@@ -1,0 +1,130 @@
+## @file
+#  ACPI tables generated from the device tree (FADT, DSDT, MADT, GTDT,
+#  PPTT, SPCR, DBG2), ported from the QcomPkg AcpiTablesDxe generator.
+#
+#  Copyright (c) 2026, edk2-sunxi contributors. All rights reserved.<BR>
+#  SPDX-License-Identifier: GPL-2.0-or-later
+##
+
+[Defines]
+  INF_VERSION                    = 1.30
+  BASE_NAME                      = AcpiDtDxe
+  FILE_GUID                      = 7c2e5a14-9b3d-4f60-a8e1-2d4f6b9c0e73
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = AcpiTablesDxeEntry
+
+[Sources]
+  AcpiDriver.h
+  AcpiDtDxe.c
+  AcpiGenerator.h
+  AcpiTablesDxe.h
+  Drivers/Common.c
+  Drivers/Cooling.h
+  Drivers/Cpu.c
+  Drivers/Dsdt.h
+  Drivers/List.c
+  Drivers/Lpi.c
+  Drivers/Pcie.h
+  Drivers/OpteeFtpm.c
+  Drivers/OpteeRawFs.c
+  Drivers/Psci.c
+  Drivers/Psci.h
+  Drivers/Resource.c
+  Drivers/Serial.h
+  Drivers/Smmu.h
+  Drivers/Sunxi.c
+  Drivers/Sunxi.h
+  Drivers/SunxiDisplay.c
+  Drivers/SunxiGpio.c
+  Drivers/SunxiMmc.c
+  Drivers/SunxiDvfs.c
+  Drivers/SunxiGpuDvfs.c
+  Drivers/SunxiPep.c
+  Drivers/SunxiG2d.c
+  Drivers/SunxiIommu.c
+  Drivers/SunxiLed.c
+  Drivers/SunxiPwm.c
+  Drivers/SunxiThs.c
+  Drivers/SunxiNsi.c
+  Drivers/SunxiUart.c
+  Drivers/SunxiTwi.c
+  Drivers/SunxiWlan.c
+  Drivers/SunxiVe.c
+  Drivers/SunxiDeinterlacer.c
+  Drivers/SunxiNpu.c
+  Drivers/SunxiVe2.c
+  Drivers/SunxiCe.c
+  Drivers/SunxiDma.c
+  Drivers/SunxiIr.c
+  Drivers/SunxiIrTx.c
+  Drivers/SunxiLradc.c
+  Drivers/SunxiGpadc.c
+  Drivers/SunxiAudio.c
+  Drivers/SunxiRtc.c
+  Drivers/SunxiWdt.c
+  Drivers/Timer.c
+  Drivers/Timer.h
+  Drivers/Uart.c
+  Drivers/Ufs.c
+  Drivers/SunxiUsbHost.c
+  Drivers/SunxiPcie.c
+  Drivers/Usb.c
+  Drivers/SunxiKdMusb.c
+  Lib/AcpiDt.c
+  Lib/AcpiDt.h
+  Lib/AmlCode.c
+  Lib/AmlCode.h
+  Lib/AmlGen.c
+  Lib/AmlGen.h
+  Lib/Dispatch.c
+  Lib/FdtCompat.h
+  Lib/Namespace.c
+  Lib/Namespace.h
+  Lib/Topology.c
+  Lib/Topology.h
+  Tables/Dbg2.c
+  Tables/Dbg2.h
+  Tables/Dsdt.c
+  Tables/Fadt.c
+  Tables/Gtdt.c
+  Tables/Madt.c
+  Tables/Madt.h
+  Tables/Pptt.c
+  Tables/Spcr.c
+  Tables/Mcfg.c
+
+[Packages]
+  MdeModulePkg/MdeModulePkg.dec
+  MdePkg/MdePkg.dec
+  Silicon/Common/CommonPkg.dec
+
+[LibraryClasses]
+  ArmSmcLib
+  BaseLib
+  BaseMemoryLib
+  DebugLib
+  FdtDeviceLib
+  FdtHelperLib
+  FdtLib
+  IoLib
+  MemoryAllocationLib
+  PrintLib
+  TimerLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+  UefiLib
+  UefiRuntimeServicesTableLib
+
+[Protocols]
+  gEfiAcpiTableProtocolGuid                     ## CONSUMES
+  gDisplayHandoffProtocolGuid                   ## SOMETIMES_CONSUMES
+  gCpuPerfHandoffProtocolGuid                   ## SOMETIMES_CONSUMES
+  gFdtRegulatorProtocolGuid                     ## SOMETIMES_CONSUMES
+  gOpteeRawFsAreaProtocolGuid                   ## SOMETIMES_CONSUMES
+
+[Guids]
+  gEfiEventReadyToBootGuid
+
+[Depex]
+  TRUE

@@ -1,0 +1,82 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+/*
+ * Constants for the board device tree's /smbios node (DSP0134 3.8 values).
+ *
+ * The names are those of the AuxiliaryOS binding of the same name, so a
+ * description written for one compiles for the other; this file only
+ * carries the subset the edk2-sunxi descriptions need.
+ */
+
+#ifndef DT_BINDINGS_FIRMWARE_SMBIOS_H_
+#define DT_BINDINGS_FIRMWARE_SMBIOS_H_
+
+#define SMBIOS_TYPE_BIOS_INFORMATION                     0
+#define SMBIOS_TYPE_SYSTEM_INFORMATION                   1
+#define SMBIOS_TYPE_BASEBOARD_INFORMATION                2
+#define SMBIOS_TYPE_SYSTEM_ENCLOSURE                     3
+#define SMBIOS_TYPE_PROCESSOR_INFORMATION                4
+#define SMBIOS_TYPE_CACHE_INFORMATION                    7
+#define SMBIOS_TYPE_PORT_CONNECTOR_INFORMATION           8
+#define SMBIOS_TYPE_SYSTEM_SLOTS                         9
+#define SMBIOS_TYPE_OEM_STRINGS                          11
+#define SMBIOS_TYPE_SYSTEM_CONFIGURATION_OPTIONS         12
+#define SMBIOS_TYPE_PHYSICAL_MEMORY_ARRAY                16
+#define SMBIOS_TYPE_MEMORY_DEVICE                        17
+#define SMBIOS_TYPE_MEMORY_ARRAY_MAPPED_ADDRESS          19
+#define SMBIOS_TYPE_SYSTEM_BOOT_INFORMATION              32
+#define SMBIOS_TYPE_ONBOARD_DEVICES_EXTENDED_INFORMATION 41
+#define SMBIOS_TYPE_END_OF_TABLE                         127
+
+#define SMBIOS_CHASSIS_OTHER        0x01
+#define SMBIOS_CHASSIS_UNKNOWN      0x02
+#define SMBIOS_CHASSIS_DESKTOP      0x03
+#define SMBIOS_CHASSIS_LAPTOP       0x09
+#define SMBIOS_CHASSIS_HAND_HELD    0x0b
+#define SMBIOS_CHASSIS_TABLET       0x1e
+#define SMBIOS_CHASSIS_CONVERTIBLE  0x1f
+#define SMBIOS_CHASSIS_IOT_GATEWAY  0x21
+#define SMBIOS_CHASSIS_EMBEDDED_PC  0x22
+#define SMBIOS_CHASSIS_MINI_PC      0x23
+#define SMBIOS_CHASSIS_STICK_PC     0x24
+
+#define SMBIOS_CHASSIS_STATE_OTHER    1
+#define SMBIOS_CHASSIS_STATE_UNKNOWN  2
+#define SMBIOS_CHASSIS_STATE_SAFE     3
+
+#define SMBIOS_WAKEUP_OTHER         0x01
+#define SMBIOS_WAKEUP_UNKNOWN       0x02
+#define SMBIOS_WAKEUP_POWER_SWITCH  0x06
+#define SMBIOS_WAKEUP_AC_POWER_RESTORED 0x08
+
+#define SMBIOS_BOARD_UNKNOWN      1
+#define SMBIOS_BOARD_OTHER        2
+#define SMBIOS_BOARD_MOTHERBOARD  10
+
+#define SMBIOS_PROCESSOR_TYPE_OTHER    0x01
+#define SMBIOS_PROCESSOR_TYPE_UNKNOWN  0x02
+#define SMBIOS_PROCESSOR_TYPE_CENTRAL  0x03
+
+#define SMBIOS_PROCESSOR_FAMILY_OTHER         0x01
+#define SMBIOS_PROCESSOR_FAMILY_UNKNOWN       0x02
+#define SMBIOS_PROCESSOR_FAMILY_USE_FAMILY_2  0xfe
+#define SMBIOS_PROCESSOR_FAMILY_ARMV7         0x100
+#define SMBIOS_PROCESSOR_FAMILY_ARMV8         0x101
+#define SMBIOS_PROCESSOR_FAMILY_ARMV9         0x102
+
+#define SMBIOS_PROCESSOR_UPGRADE_OTHER    0x01
+#define SMBIOS_PROCESSOR_UPGRADE_UNKNOWN  0x02
+#define SMBIOS_PROCESSOR_UPGRADE_NONE     0x06
+
+#define SMBIOS_MEMORY_FORM_FACTOR_UNKNOWN       0x02
+#define SMBIOS_MEMORY_FORM_FACTOR_ROW_OF_CHIPS  0x0b
+
+#define SMBIOS_MEMORY_ERROR_CORRECTION_UNKNOWN  2
+#define SMBIOS_MEMORY_ERROR_CORRECTION_NONE     3
+
+#define SMBIOS_CACHE_TYPE_OTHER        0x01
+#define SMBIOS_CACHE_TYPE_UNKNOWN      0x02
+#define SMBIOS_CACHE_TYPE_INSTRUCTION  0x03
+#define SMBIOS_CACHE_TYPE_DATA         0x04
+#define SMBIOS_CACHE_TYPE_UNIFIED      0x05
+
+#endif /* DT_BINDINGS_FIRMWARE_SMBIOS_H_ */

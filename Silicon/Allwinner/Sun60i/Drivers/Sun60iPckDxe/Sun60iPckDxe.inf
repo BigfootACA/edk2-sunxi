@@ -1,0 +1,39 @@
+## @file
+#  Allwinner sun60iw2 PCK-600 power domains (FDT_POWER_DOMAIN_PROTOCOL).
+#
+#  Copyright (c) 2026, edk2-sunxi contributors. All rights reserved.<BR>
+#  SPDX-License-Identifier: GPL-2.0-or-later
+##
+
+[Defines]
+  INF_VERSION                    = 1.30
+  BASE_NAME                      = Sun60iPckDxe
+  FILE_GUID                      = 9eceb0d8-3664-4709-a073-bd6446993b02
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = Sun60iPckDxeEntryPoint
+
+[Sources]
+  Sun60iPckDxe.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  Silicon/Common/CommonPkg.dec
+
+[LibraryClasses]
+  ArmPpuLib
+  BaseLib
+  DebugLib
+  FdtDeviceLib
+  FdtHelperLib
+  FdtLib
+  IoLib
+  MemoryAllocationLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+
+[Protocols]
+  gFdtPowerDomainProtocolGuid     ## PRODUCES
+
+[Depex]
+  TRUE

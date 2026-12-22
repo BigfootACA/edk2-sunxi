@@ -1,0 +1,23 @@
+## @file
+#  Mentor Graphics (Inventra) MUSB dual-role USB 2.0 controller. Drivers
+#  here only know the IP's own registers; SoC integration (clocks, resets,
+#  PHY, register layout, device tree compatibles) lives in vendor "glue"
+#  drivers that install the device protocol declared here.
+#
+#  Copyright (c) 2026, edk2-sunxi contributors. All rights reserved.<BR>
+#  SPDX-License-Identifier: GPL-2.0-or-later
+##
+
+[Defines]
+  DEC_SPECIFICATION              = 0x0001001B
+  PACKAGE_NAME                   = InventraUsb
+  PACKAGE_GUID                   = 6092d05c-1160-4d13-8457-d4a31be59485
+  PACKAGE_VERSION                = 0.1
+
+[Includes]
+  Include
+
+[Protocols]
+  ## Installed by a SoC glue driver for each MUSB instance; consumed by
+  #  Drivers/InventraUsbDxe.
+  gInventraUsbDeviceProtocolGuid = { 0x9f14d253, 0xe5e5, 0x4dab, { 0x94, 0xfb, 0xa6, 0xca, 0x9e, 0xf6, 0xa1, 0xb9 } }

@@ -1,0 +1,43 @@
+## @file
+#  EFI_RNG_PROTOCOL from the TRNG of the Allwinner Crypto Engine (CE v5).
+#
+#  Copyright (c) 2026, edk2-sunxi contributors. All rights reserved.<BR>
+#  SPDX-License-Identifier: GPL-2.0-or-later
+##
+
+[Defines]
+  INF_VERSION                    = 1.30
+  BASE_NAME                      = SunxiCeRngDxe
+  FILE_GUID                      = 2a7d4c90-5e13-4b8f-a6c2-91f0d3b85e47
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = SunxiCeRngDxeEntryPoint
+
+[Sources]
+  SunxiCeRngDxe.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  Silicon/Common/CommonPkg.dec
+
+[LibraryClasses]
+  BaseLib
+  BaseMemoryLib
+  CacheMaintenanceLib
+  DebugLib
+  FdtDeviceLib
+  FdtHelperLib
+  IoLib
+  MemoryAllocationLib
+  TimerLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+
+[Guids]
+  gEfiRngAlgorithmRaw
+
+[Protocols]
+  gEfiRngProtocolGuid             ## PRODUCES
+
+[Depex]
+  TRUE

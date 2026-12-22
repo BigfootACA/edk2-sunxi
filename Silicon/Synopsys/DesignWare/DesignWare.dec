@@ -1,0 +1,29 @@
+## @file
+#  Synopsys DesignWare IP cores (DWC3, EQOS, PCIe, ...). Drivers here only
+#  know the IP's own registers; SoC integration (clocks, resets, PHYs,
+#  device tree compatibles) lives in vendor "glue" drivers that install the
+#  device protocols declared here.
+#
+#  Copyright (c) 2026, edk2-sunxi contributors. All rights reserved.<BR>
+#  SPDX-License-Identifier: GPL-2.0-or-later
+##
+
+[Defines]
+  DEC_SPECIFICATION              = 0x0001001B
+  PACKAGE_NAME                   = DesignWare
+  PACKAGE_GUID                   = d6e67c23-fdea-4324-bde4-d1f942feede5
+  PACKAGE_VERSION                = 0.1
+
+[Includes]
+  Include
+
+[LibraryClasses]
+  ##  @libraryclass  DWC UFS UniPro/M-PHY bring-up on EDKII_UFS_HC_DRIVER_INTERFACE.
+  DwUfsPhyLib|Include/Library/DwUfsPhyLib.h
+  ##  @libraryclass  DWC HDMI TX controller (byte registers): timing, PHY I2C, DDC/EDID.
+  DwHdmiLib|Include/Library/DwHdmiLib.h
+
+[Protocols]
+  ## Installed by a SoC glue driver for each DWC3 instance; consumed by
+  #  Drivers/DwUsb3Dxe (M3).
+  gDwUsb3DeviceProtocolGuid = { 0x250108de, 0x6371, 0x450f, { 0xb9, 0x80, 0xfe, 0x85, 0x12, 0xc9, 0xd7, 0x3c } }

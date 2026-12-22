@@ -1,0 +1,41 @@
+## @file
+#  Allwinner CCU: clock and reset provider for the device tree.
+#
+#  Copyright (c) 2026, edk2-sunxi contributors. All rights reserved.<BR>
+#  SPDX-License-Identifier: GPL-2.0-or-later
+##
+
+[Defines]
+  INF_VERSION                    = 1.30
+  BASE_NAME                      = SunxiCcuDxe
+  FILE_GUID                      = 3d1c6a2e-9b8f-4e57-a0d4-6f2c8e1b7a35
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = SunxiCcuDxeEntryPoint
+
+[Sources]
+  SunxiCcuDxe.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  Silicon/Allwinner/AllwinnerPkg.dec
+  Silicon/Common/CommonPkg.dec
+
+[LibraryClasses]
+  BaseLib
+  DebugLib
+  FdtDeviceLib
+  FdtHelperLib
+  FdtLib
+  IoLib
+  MemoryAllocationLib
+  SunxiCcuDataLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+
+[Protocols]
+  gFdtClockProtocolGuid           ## PRODUCES
+  gFdtResetProtocolGuid           ## PRODUCES
+
+[Depex]
+  TRUE

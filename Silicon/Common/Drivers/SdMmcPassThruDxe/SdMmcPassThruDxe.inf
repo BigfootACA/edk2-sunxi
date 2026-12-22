@@ -1,0 +1,39 @@
+## @file
+#  SD/eMMC card bring-up on SD_MMC_HOST_PROTOCOL hosts; produces
+#  EFI_SD_MMC_PASS_THRU_PROTOCOL for MdeModulePkg SdDxe / EmmcDxe.
+#
+#  Copyright (c) 2026, edk2-sunxi contributors. All rights reserved.<BR>
+#  SPDX-License-Identifier: GPL-2.0-or-later
+##
+
+[Defines]
+  INF_VERSION                    = 0x0001001B
+  BASE_NAME                      = SdMmcPassThruDxe
+  FILE_GUID                      = 05ddda9c-c9a7-4b3d-802a-b68209ea2e7f
+  MODULE_TYPE                    = UEFI_DRIVER
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = SdMmcPassThruDxeEntryPoint
+
+[Sources]
+  SdMmcPassThruDxe.h
+  SdMmcPassThruDxe.c
+  SdCard.c
+  Emmc.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  Silicon/Common/CommonPkg.dec
+
+[LibraryClasses]
+  BaseLib
+  BaseMemoryLib
+  DebugLib
+  DevicePathLib
+  MemoryAllocationLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+  UefiLib
+
+[Protocols]
+  gSdMmcHostProtocolGuid            ## TO_START
+  gEfiSdMmcPassThruProtocolGuid     ## BY_START

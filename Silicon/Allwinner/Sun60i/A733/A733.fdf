@@ -1,0 +1,10 @@
+## @file
+#  Flash description for A733 boards. The board .dsc sets SUNXI_BOARD_DTB and
+#  SUNXI_BOARD_FV_MODULES.
+#
+#  Copyright (c) 2026, edk2-sunxi contributors. All rights reserved.<BR>
+#  SPDX-License-Identifier: GPL-2.0-or-later
+##
+
+!include Silicon/Allwinner/Sun60i/Sun60i.fdf.inc
+!include Platform/Common/PlatformCommon.fdf.inc

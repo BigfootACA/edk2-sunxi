@@ -1,0 +1,22 @@
+## @file
+#  A733 (sun60iw2) pin controller descriptions for SunxiPinctrlDxe.
+#
+#  Copyright (c) 2026, edk2-sunxi contributors. All rights reserved.<BR>
+#  SPDX-License-Identifier: GPL-2.0-or-later
+##
+
+[Defines]
+  INF_VERSION                    = 1.30
+  BASE_NAME                      = A733PinctrlDataLib
+  FILE_GUID                      = 8a51c0d2-4f6e-4b3a-9c17-2e5d7b0f6a93
+  MODULE_TYPE                    = BASE
+  VERSION_STRING                 = 1.0
+  LIBRARY_CLASS                  = SunxiPinctrlDataLib
+
+[Sources]
+  A733PinctrlDataLib.c
+  A733PinFunctions.h
+
+[Packages]
+  MdePkg/MdePkg.dec
+  Silicon/Allwinner/AllwinnerPkg.dec

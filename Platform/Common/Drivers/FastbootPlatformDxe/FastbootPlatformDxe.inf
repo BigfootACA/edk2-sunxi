@@ -1,0 +1,44 @@
+## @file
+#  FASTBOOT_PLATFORM_PROTOCOL: GPT partitions of all block devices by name.
+#
+#  Copyright (c) 2026, edk2-sunxi contributors. All rights reserved.<BR>
+#  SPDX-License-Identifier: GPL-2.0-or-later
+##
+
+[Defines]
+  INF_VERSION                    = 1.30
+  BASE_NAME                      = FastbootPlatformDxe
+  FILE_GUID                      = 1b9cf110-7725-420f-b4d3-4fa91834a6e3
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = FastbootPlatformDxeEntryPoint
+
+[Sources]
+  FastbootPlatformDxe.c
+
+[Packages]
+  EmbeddedPkg/EmbeddedPkg.dec
+  MdePkg/MdePkg.dec
+  Silicon/Common/CommonPkg.dec
+
+[LibraryClasses]
+  BaseLib
+  BaseMemoryLib
+  DebugLib
+  DevicePathLib
+  FdtHelperLib
+  FdtLib
+  MemoryAllocationLib
+  PrintLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+  UefiLib
+
+[Protocols]
+  gAndroidFastbootPlatformProtocolGuid  ## PRODUCES
+  gEfiBlockIoProtocolGuid               ## CONSUMES
+  gEfiDiskIoProtocolGuid                ## CONSUMES
+  gEfiPartitionInfoProtocolGuid         ## CONSUMES
+
+[Depex]
+  TRUE

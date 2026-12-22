@@ -1,0 +1,15 @@
+## @file
+#  Board-independent platform policy shared by all boards.
+#
+#  Copyright (c) 2026, edk2-sunxi contributors. All rights reserved.<BR>
+#  SPDX-License-Identifier: GPL-2.0-or-later
+##
+
+[Defines]
+  DEC_SPECIFICATION              = 0x0001001B
+  PACKAGE_NAME                   = PlatformCommonPkg
+  PACKAGE_GUID                   = 100faa8e-35cb-4e21-a597-6bcb0014634a
+  PACKAGE_VERSION                = 0.1
+
+[Includes]
+  DeviceTree

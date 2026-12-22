@@ -1,0 +1,32 @@
+## @file
+#  NULL library: GICv3 base addresses from the device tree.
+#
+#  Copyright (c) 2026, edk2-sunxi contributors. All rights reserved.<BR>
+#  SPDX-License-Identifier: GPL-2.0-or-later
+##
+
+[Defines]
+  INF_VERSION                    = 1.30
+  BASE_NAME                      = FdtArmGicLib
+  FILE_GUID                      = cc19bd45-09be-454a-b6c3-5384f7555537
+  MODULE_TYPE                    = BASE
+  VERSION_STRING                 = 1.0
+  LIBRARY_CLASS                  = NULL|DXE_DRIVER
+  CONSTRUCTOR                    = FdtArmGicLibConstructor
+
+[Sources]
+  FdtArmGicLib.c
+
+[Packages]
+  ArmPkg/ArmPkg.dec
+  MdePkg/MdePkg.dec
+  Silicon/Common/CommonPkg.dec
+
+[LibraryClasses]
+  DebugLib
+  FdtHelperLib
+  PcdLib
+
+[Pcd]
+  gArmTokenSpaceGuid.PcdGicDistributorBase      ## PRODUCES
+  gArmTokenSpaceGuid.PcdGicRedistributorsBase   ## PRODUCES

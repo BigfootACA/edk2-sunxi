@@ -1,0 +1,20 @@
+/Build/
+/Conf/
+/misc/vendor/
+/out/
+__pycache__/
+*.pyc
+/.claude/
+/agents/
+/backup/
+/.opencode/
+.ruff_cache/
+*.orig
+*.rej
+/TODO.md
+
+# Local signing material. Public platform certificates use .cer.
+*.key
+*.pfx
+*.p12
+*.pem

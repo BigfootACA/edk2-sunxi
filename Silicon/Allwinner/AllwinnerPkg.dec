@@ -1,0 +1,32 @@
+## @file
+#  Code shared by every Allwinner (sunxi) SoC: the BOOT0/BL31 hand-off
+#  contract, Allwinner-specific IP and the Allwinner variants of third-party
+#  IP cores. Contains no SoC addresses: those come from the device tree.
+#
+#  Copyright (c) 2026, edk2-sunxi contributors. All rights reserved.<BR>
+#  SPDX-License-Identifier: GPL-2.0-or-later
+##
+
+[Defines]
+  DEC_SPECIFICATION              = 0x0001001B
+  PACKAGE_NAME                   = AllwinnerPkg
+  PACKAGE_GUID                   = 9ee7b167-27c4-4aa3-9422-b7f0d1fbee71
+  PACKAGE_VERSION                = 0.1
+
+[Includes]
+  Include
+  Sun60i/A733/DeviceTree
+
+[LibraryClasses]
+  ##  @libraryclass  BOOT0-filled BL33 head: boot medium, DRAM, firmware DT.
+  SunxiBootInfoLib|Include/Library/SunxiBootInfoLib.h
+  ##  @libraryclass  Per-SoC CCU clock/reset tables for SunxiCcuDxe.
+  SunxiCcuDataLib|Include/Library/SunxiCcuDataLib.h
+  ##  @libraryclass  Per-SoC pin controller descriptions for SunxiPinctrlDxe.
+  SunxiPinctrlDataLib|Include/Library/SunxiPinctrlDataLib.h
+
+[Guids]
+  gSunxiBootInfoHobGuid = { 0x0515e820, 0x7e1a, 0x40ec, { 0xaa, 0x39, 0xfb, 0xf0, 0x49, 0x4c, 0xfa, 0x54 } }
+
+[Protocols]
+  gSunxiPcieHostProtocolGuid = { 0x3b1e2f7c, 0x9a4d, 0x4c61, { 0x8e, 0x52, 0x1d, 0x6a, 0xf0, 0x37, 0xc9, 0x84 } }

@@ -1,0 +1,55 @@
+## @file
+#  Tpm2DeviceLib for the OP-TEE fTPM: CRB control area + Arm SMC start
+#  method, found through the "edk2-sunxi,optee-ftpm-crb" device tree node.
+#
+#  Copyright (c) 2026, edk2-sunxi contributors. All rights reserved.<BR>
+#  SPDX-License-Identifier: GPL-2.0-or-later
+##
+
+[Defines]
+  INF_VERSION                    = 1.30
+  BASE_NAME                      = Tpm2DeviceLibOpteeCrb
+  FILE_GUID                      = 47fef86d-dc5b-47dd-97c8-5e9b498c49d2
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  LIBRARY_CLASS                  = Tpm2DeviceLib|DXE_DRIVER DXE_RUNTIME_DRIVER UEFI_DRIVER UEFI_APPLICATION
+
+[Sources]
+  Tpm2DeviceLibOpteeCrb.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  ArmPkg/ArmPkg.dec
+  SecurityPkg/SecurityPkg.dec
+  Silicon/Common/CommonPkg.dec
+
+[LibraryClasses]
+  ArmSmcLib
+  BaseLib
+  BaseMemoryLib
+  DebugLib
+  FdtHelperLib
+  FdtLib
+  IoLib
+  OpteeSupplicantLib
+
+#
+# Tcg2Dxe has to wait for the storage drivers: Tpm2RequestUseTpm connects
+# the controller holding the fTPM NV raw area (OpteeSuppStartFromDt). Those
+# are UEFI drivers, dispatched only once every architectural protocol is
+# there; take the same depex, and list Tcg2Dxe after the storage stack in
+# the FDF so that it runs after them in that dispatch pass.
+#
+[Depex]
+  gEfiBdsArchProtocolGuid AND
+  gEfiCpuArchProtocolGuid AND
+  gEfiMetronomeArchProtocolGuid AND
+  gEfiMonotonicCounterArchProtocolGuid AND
+  gEfiRealTimeClockArchProtocolGuid AND
+  gEfiResetArchProtocolGuid AND
+  gEfiRuntimeArchProtocolGuid AND
+  gEfiSecurityArchProtocolGuid AND
+  gEfiTimerArchProtocolGuid AND
+  gEfiVariableWriteArchProtocolGuid AND
+  gEfiVariableArchProtocolGuid AND
+  gEfiWatchdogTimerArchProtocolGuid

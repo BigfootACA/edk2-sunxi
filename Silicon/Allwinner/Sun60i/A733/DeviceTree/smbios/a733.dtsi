@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+/* A733 processor (2x A76 + 6x A55); speeds and core counts come from the system. */
+
+#include <dt-bindings/firmware/smbios.h>
+
+/ {
+	smbios {
+		table@4 {
+			type = <SMBIOS_TYPE_PROCESSOR_INFORMATION>;
+			socket-designation = "SoC";
+			processor-type = <SMBIOS_PROCESSOR_TYPE_CENTRAL>;
+			processor-family = <SMBIOS_PROCESSOR_FAMILY_USE_FAMILY_2>;
+			processor-family-2 = <SMBIOS_PROCESSOR_FAMILY_ARMV8>;
+			processor-manufacturer = "Allwinner";
+			processor-version = "Allwinner A733";
+			part-number = "A733";
+			status = <0x41>;
+			processor-upgrade = <SMBIOS_PROCESSOR_UPGRADE_NONE>;
+			/* 64-bit capable, multi-core, execute protection */
+			processor-characteristics = <0x002c>;
+			fill-from-system = "processor-id", "max-speed", "current-speed",
+				"core-count", "core-enabled", "thread-count", "core-count-2",
+				"core-enabled-2", "thread-count-2", "thread-enabled";
+		};
+	};
+};

@@ -1,0 +1,46 @@
+## @file
+#  Allwinner SMHC (SD/MMC host): SD_MMC_HOST_PROTOCOL for CommonPkg SdMmcPassThruDxe.
+#
+#  Copyright (c) 2026, edk2-sunxi contributors. All rights reserved.<BR>
+#  SPDX-License-Identifier: GPL-2.0-or-later
+##
+
+[Defines]
+  INF_VERSION                    = 1.30
+  BASE_NAME                      = SunxiSmhcDxe
+  FILE_GUID                      = 04994092-956c-4243-89e6-29d92274caaf
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = SunxiSmhcDxeEntryPoint
+
+[Sources]
+  SunxiSmhcDxe.c
+
+[Packages]
+  EmbeddedPkg/EmbeddedPkg.dec
+  MdePkg/MdePkg.dec
+  Silicon/Allwinner/AllwinnerPkg.dec
+  Silicon/Common/CommonPkg.dec
+
+[LibraryClasses]
+  BaseLib
+  BaseMemoryLib
+  DebugLib
+  DevicePathLib
+  DmaLib
+  FdtDeviceLib
+  FdtHelperLib
+  FdtLib
+  IoLib
+  MemoryAllocationLib
+  TimerLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+
+[Protocols]
+  gSdMmcHostProtocolGuid            ## PRODUCES
+  gEfiDevicePathProtocolGuid        ## PRODUCES
+  gEfiResetNotificationProtocolGuid ## SOMETIMES_CONSUMES
+
+[Depex]
+  TRUE

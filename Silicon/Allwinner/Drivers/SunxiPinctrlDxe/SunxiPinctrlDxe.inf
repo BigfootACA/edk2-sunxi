@@ -1,0 +1,42 @@
+## @file
+#  Allwinner pin controller: pinctrl and GPIO provider for the device tree.
+#
+#  Copyright (c) 2026, edk2-sunxi contributors. All rights reserved.<BR>
+#  SPDX-License-Identifier: GPL-2.0-or-later
+##
+
+[Defines]
+  INF_VERSION                    = 1.30
+  BASE_NAME                      = SunxiPinctrlDxe
+  FILE_GUID                      = b6e2f4a1-58c3-4d9e-8f07-c1a2d3e4f506
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = SunxiPinctrlDxeEntryPoint
+
+[Sources]
+  SunxiPinctrlDxe.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  Silicon/Allwinner/AllwinnerPkg.dec
+  Silicon/Common/CommonPkg.dec
+
+[LibraryClasses]
+  BaseLib
+  DebugLib
+  FdtDeviceLib
+  FdtHelperLib
+  FdtLib
+  IoLib
+  TimerLib
+  MemoryAllocationLib
+  SunxiPinctrlDataLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+
+[Protocols]
+  gFdtPinctrlProtocolGuid         ## PRODUCES
+  gFdtGpioProtocolGuid            ## PRODUCES
+
+[Depex]
+  TRUE

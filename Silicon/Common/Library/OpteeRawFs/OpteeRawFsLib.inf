@@ -1,0 +1,36 @@
+## @file
+#  OpteeRawFs, OpteeSuppFs and OpteeMsgClient for edk2: the REE FS raw-area
+#  store, its OPTEE_RPC_CMD_FS front end and an OP-TEE message-ABI client
+#  with an RPC loop. The sources are plain C shared with the Windows and
+#  Linux supplicants (host tests: TestOpteeRawFs.c, TestOpteeSuppFs.c,
+#  TestOpteeMsgClient.c); OpteeRawFsPort.h maps their libc calls here.
+#
+#  SPDX-License-Identifier: BSD-2-Clause-Patent
+##
+
+[Defines]
+  INF_VERSION    = 0x0001001B
+  BASE_NAME      = OpteeRawFsLib
+  FILE_GUID      = 20c54024-b400-4698-b6ef-a9c82daedd11
+  MODULE_TYPE    = BASE
+  VERSION_STRING = 1.0
+  LIBRARY_CLASS  = OpteeRawFsLib
+
+[Sources]
+  OpteeRawFs.c
+  OpteeRawFs.h
+  OpteeSuppFs.c
+  OpteeSuppFs.h
+  OpteeMsgClient.c
+  OpteeMsgClient.h
+  OpteeRawFsPort.h
+
+[Packages]
+  MdePkg/MdePkg.dec
+
+[LibraryClasses]
+  BaseLib
+  BaseMemoryLib
+
+[BuildOptions]
+  GCC:*_*_*_CC_FLAGS = -DOPTEE_RAWFS_EDK2

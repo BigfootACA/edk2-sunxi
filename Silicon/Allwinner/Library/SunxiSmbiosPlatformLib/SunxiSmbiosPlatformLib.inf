@@ -1,0 +1,31 @@
+## @file
+#  SmbiosPlatformLib for Allwinner SoCs: serial number and UUID from the
+#  SID chip ID.
+#
+#  Copyright (c) 2026, edk2-sunxi contributors. All rights reserved.<BR>
+#  SPDX-License-Identifier: GPL-2.0-or-later
+##
+
+[Defines]
+  INF_VERSION                    = 1.30
+  BASE_NAME                      = SunxiSmbiosPlatformLib
+  FILE_GUID                      = 9a4e2c71-0d58-4b36-8f1e-c7b3d6025a98
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  LIBRARY_CLASS                  = SmbiosPlatformLib|DXE_DRIVER
+
+[Sources]
+  SunxiSmbiosPlatformLib.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  Silicon/Common/CommonPkg.dec
+
+[LibraryClasses]
+  BaseLib
+  BaseMemoryLib
+  DebugLib
+  FdtHelperLib
+  FdtLib
+  IoLib
+  PrintLib

@@ -1,0 +1,43 @@
+## @file
+#  Allwinner sun60i UFS glue for the DesignWare UFS host (edk2 UFS stack).
+#
+#  Copyright (c) 2026, edk2-sunxi contributors. All rights reserved.<BR>
+#  SPDX-License-Identifier: GPL-2.0-or-later
+##
+
+[Defines]
+  INF_VERSION                    = 1.30
+  BASE_NAME                      = Sun60iUfsGlueDxe
+  FILE_GUID                      = 7d4f2a61-93c8-4b5e-a017-6e8b3c2d9f40
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = Sun60iUfsGlueDxeEntryPoint
+
+[Sources]
+  Sun60iUfsGlueDxe.c
+
+[Packages]
+  MdeModulePkg/MdeModulePkg.dec
+  MdePkg/MdePkg.dec
+  Silicon/Common/CommonPkg.dec
+  Silicon/Synopsys/DesignWare/DesignWare.dec
+
+[LibraryClasses]
+  BaseLib
+  BaseMemoryLib
+  DebugLib
+  DwUfsPhyLib
+  FdtDeviceLib
+  FdtHelperLib
+  FdtLib
+  IoLib
+  NonDiscoverableDeviceRegistrationLib
+  TimerLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+
+[Protocols]
+  gEdkiiUfsHcPlatformProtocolGuid   ## PRODUCES
+
+[Depex]
+  TRUE

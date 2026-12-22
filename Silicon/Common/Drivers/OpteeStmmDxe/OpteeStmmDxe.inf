@@ -1,0 +1,56 @@
+## @file
+#  UEFI variables in OP-TEE's StandaloneMm: EFI_MM_COMMUNICATION2_PROTOCOL
+#  over the OP-TEE message ABI, for VariableSmmRuntimeDxe.
+#
+#  Copyright (c) 2026, edk2-sunxi contributors. All rights reserved.<BR>
+#  SPDX-License-Identifier: GPL-2.0-or-later
+##
+
+[Defines]
+  INF_VERSION    = 0x0001001B
+  BASE_NAME      = OpteeStmmDxe
+  FILE_GUID      = 3b9f0c5e-27a1-4d6b-8e03-5c4fd1a82b67
+  MODULE_TYPE    = DXE_RUNTIME_DRIVER
+  VERSION_STRING = 1.0
+  ENTRY_POINT    = OpteeStmmDxeEntry
+
+[Sources]
+  OpteeStmmDxe.c
+
+[Packages]
+  ArmPkg/ArmPkg.dec
+  MdePkg/MdePkg.dec
+  MdeModulePkg/MdeModulePkg.dec
+  Silicon/Common/CommonPkg.dec
+
+[LibraryClasses]
+  ArmSmcLib
+  BaseLib
+  BaseMemoryLib
+  DebugLib
+  DxeServicesTableLib
+  OpteeRawFsLib
+  OpteeSupplicantLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+  UefiLib
+  UefiRuntimeLib
+
+[Guids]
+  gEfiEndOfDxeEventGroupGuid
+  gEfiEventExitBootServicesGuid
+  gEfiEventReadyToBootGuid
+  gEfiEventVirtualAddressChangeGuid
+  gSmmVariableWriteGuid
+
+[Protocols]
+  gEfiDxeMmReadyToLockProtocolGuid
+  gEfiMmCommunication2ProtocolGuid
+  gEfiResetNotificationProtocolGuid
+  gEfiSmmVariableProtocolGuid
+  gOpteeStmmAbsentProtocolGuid
+
+[Depex]
+  # As EarlyUefiDriverEntryPoint: the storage drivers it releases come earlier in
+  # the FV, so they are loaded (same dispatch round) when this one starts.
+  gEfiCpuArchProtocolGuid AND gEfiTimerArchProtocolGuid AND gEfiMetronomeArchProtocolGuid

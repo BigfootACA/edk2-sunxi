@@ -1,0 +1,33 @@
+## @file
+#  Replays a generic UFSHCI driver's start-up on a DesignWare UFS host.
+#
+#  Copyright (c) 2026, edk2-sunxi contributors. All rights reserved.<BR>
+#  SPDX-License-Identifier: GPL-2.0-or-later
+##
+
+[Defines]
+  INF_VERSION                    = 1.30
+  BASE_NAME                      = DwUfsHciTest
+  FILE_GUID                      = 6c1d8f2a-94b3-4e57-a0d6-2f7b3e9c5a18
+  MODULE_TYPE                    = UEFI_APPLICATION
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = DwUfsHciTestEntryPoint
+
+[Sources]
+  DwUfsHciTest.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  ShellPkg/ShellPkg.dec
+
+[LibraryClasses]
+  BaseLib
+  BaseMemoryLib
+  CacheMaintenanceLib
+  IoLib
+  UefiApplicationEntryPoint
+  UefiBootServicesTableLib
+  UefiLib
+
+[Protocols]
+  gEfiShellParametersProtocolGuid         ## CONSUMES

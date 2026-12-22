@@ -1,0 +1,36 @@
+## @file
+#  Test tool for the vendor BL31's SCP start-up and PSCI resets.
+#
+#  Copyright (c) 2026, edk2-sunxi contributors. All rights reserved.<BR>
+#  SPDX-License-Identifier: GPL-2.0-or-later
+##
+
+[Defines]
+  INF_VERSION                    = 1.30
+  BASE_NAME                      = SunxiScpTest
+  FILE_GUID                      = 3f6b2c8e-7a41-4d9e-b5c2-8e1f0a6d4b97
+  MODULE_TYPE                    = UEFI_APPLICATION
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = SunxiScpTestEntryPoint
+
+[Sources]
+  SunxiScpTest.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  ShellPkg/ShellPkg.dec
+
+[LibraryClasses]
+  ArmSmcLib
+  BaseLib
+  BaseMemoryLib
+  FdtLib
+  UefiApplicationEntryPoint
+  UefiBootServicesTableLib
+  UefiLib
+
+[Guids]
+  gFdtTableGuid                           ## CONSUMES
+
+[Protocols]
+  gEfiShellParametersProtocolGuid         ## CONSUMES

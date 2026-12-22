@@ -1,0 +1,23 @@
+name: Commit sign-off and format check
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check-commits:
+    name: Verify Signed-off-by and 80-char wrapping
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout PR commits
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check commit trailers and line lengths
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 tools/ci/check-commits.py

@@ -1,0 +1,22 @@
+## @file
+#  A733 (sun60iw2) clock/reset tables for SunxiCcuDxe.
+#
+#  Copyright (c) 2026, edk2-sunxi contributors. All rights reserved.<BR>
+#  SPDX-License-Identifier: GPL-2.0-or-later
+##
+
+[Defines]
+  INF_VERSION                    = 1.30
+  BASE_NAME                      = A733CcuDataLib
+  FILE_GUID                      = 0f3b9a8e-7c55-4d0e-9a2b-1d6e8c4f5a10
+  MODULE_TYPE                    = BASE
+  VERSION_STRING                 = 1.0
+  LIBRARY_CLASS                  = SunxiCcuDataLib
+
+[Sources]
+  A733CcuDataLib.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  Silicon/Allwinner/AllwinnerPkg.dec
+  devicetree/vendor/VendorDeviceTree.dec

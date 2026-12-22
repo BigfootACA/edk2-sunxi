@@ -1,0 +1,39 @@
+## @file
+#  Start the SCP (arisc) firmware through the vendor BL31 at ExitBootServices,
+#  so that PSCI SYSTEM_RESET / SYSTEM_OFF work for the OS.
+#
+#  Copyright (c) 2026, edk2-sunxi contributors. All rights reserved.<BR>
+#  SPDX-License-Identifier: GPL-2.0-or-later
+##
+
+[Defines]
+  INF_VERSION                    = 1.30
+  BASE_NAME                      = SunxiScpDxe
+  FILE_GUID                      = 9d4e7b21-3c58-4f0a-a6e2-5b81c7d0f394
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = SunxiScpDxeEntryPoint
+
+[Sources]
+  SunxiScpDxe.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  Silicon/Common/CommonPkg.dec
+
+[LibraryClasses]
+  ArmSmcLib
+  BaseMemoryLib
+  DebugLib
+  FdtHelperLib
+  FdtLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+  UefiLib
+
+[Guids]
+  gEfiEventExitBootServicesGuid           ## CONSUMES
+  gFdtTableGuid                           ## CONSUMES
+
+[Depex]
+  TRUE

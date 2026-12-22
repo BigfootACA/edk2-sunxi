@@ -1,0 +1,34 @@
+## @file
+#  Keep alive a watchdog that an earlier stage (FEL loader) left running.
+#
+#  Copyright (c) 2026, edk2-sunxi contributors. All rights reserved.<BR>
+#  SPDX-License-Identifier: GPL-2.0-or-later
+##
+
+[Defines]
+  INF_VERSION                    = 1.30
+  BASE_NAME                      = SunxiWatchdogDxe
+  FILE_GUID                      = 2c8e5f14-7b3a-4d61-9f02-c6e1a8b4d357
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = SunxiWatchdogDxeEntryPoint
+
+[Sources]
+  SunxiWatchdogDxe.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  Silicon/Common/CommonPkg.dec
+
+[LibraryClasses]
+  DebugLib
+  FdtHelperLib
+  IoLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+
+[Guids]
+  gEfiEventExitBootServicesGuid
+
+[Depex]
+  TRUE

@@ -1,0 +1,51 @@
+## @file
+#  USB storage device on EFI_USBFN_IO_PROTOCOL: exposes one
+#  EFI_BLOCK_IO_PROTOCOL to a USB host as a SCSI disk, over USB Mass
+#  Storage Bulk-Only Transport (alternate setting 0) or USB Attached SCSI
+#  (alternate setting 1). Produces USB_STORAGE_DEVICE_PROTOCOL; a UI
+#  application picks the controller and the medium.
+#
+#  Copyright (c) 2026, edk2-sunxi contributors. All rights reserved.<BR>
+#  SPDX-License-Identifier: GPL-2.0-or-later
+##
+
+[Defines]
+  INF_VERSION                    = 1.30
+  BASE_NAME                      = UsbStorageDeviceDxe
+  FILE_GUID                      = b8e97195-d7c3-4f97-9659-139819fdfd29
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = UsbStorageDeviceDxeEntryPoint
+
+[Sources]
+  UsbStorageDeviceDxe.h
+  UsbStorageDeviceDxe.c
+  Bot.c
+  Uas.c
+  Scsi.c
+  PassThru.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  Silicon/Common/CommonPkg.dec
+
+[LibraryClasses]
+  BaseLib
+  BaseMemoryLib
+  DebugLib
+  DevicePathLib
+  MemoryAllocationLib
+  UefiBootServicesTableLib
+  TimerLib
+  UefiDriverEntryPoint
+
+[Protocols]
+  gUsbStorageDeviceProtocolGuid             ## PRODUCES
+  gEfiBlockIoProtocolGuid                   ## TO_START
+  gEfiBlockIo2ProtocolGuid                  ## SOMETIMES_CONSUMES
+  gEfiDevicePathProtocolGuid                ## SOMETIMES_CONSUMES
+  gEfiExtScsiPassThruProtocolGuid           ## SOMETIMES_CONSUMES
+  gUsbFnIoStreamsProtocolGuid               ## SOMETIMES_CONSUMES
+
+[Depex]
+  TRUE

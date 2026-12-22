@@ -1,0 +1,38 @@
+## @file
+#  A733 GPU bring-up probe (UEFI Shell application, run by hand): reads the
+#  GPU clock / power state, and on request turns on the GPU gates, clocks and
+#  PCK domains and reads the core ID. Not part of the firmware image.
+#
+#  Copyright (c) 2026, edk2-sunxi contributors. All rights reserved.<BR>
+#  SPDX-License-Identifier: GPL-2.0-or-later
+##
+
+[Defines]
+  INF_VERSION                    = 1.30
+  BASE_NAME                      = A733GpuProbeApp
+  FILE_GUID                      = 3d9e6b52-7c41-4a8f-b0e2-5f17c8a94d63
+  MODULE_TYPE                    = UEFI_APPLICATION
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = A733GpuProbeAppEntryPoint
+
+[Sources]
+  A733GpuProbeApp.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  ShellPkg/ShellPkg.dec
+  Silicon/Common/CommonPkg.dec
+
+[LibraryClasses]
+  BaseLib
+  FdtDeviceLib
+  FdtHelperLib
+  FdtLib
+  IoLib
+  UefiApplicationEntryPoint
+  UefiBootServicesTableLib
+  UefiLib
+
+[Protocols]
+  gEfiShellParametersProtocolGuid           ## CONSUMES
+  gFdtPowerDomainProtocolGuid               ## CONSUMES

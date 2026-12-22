@@ -1,0 +1,34 @@
+// /** @file
+//   "USB Storage Device" strings.
+//
+//   Copyright (c) 2026, edk2-sunxi contributors. All rights reserved.<BR>
+//   SPDX-License-Identifier: BSD-2-Clause-Patent
+// **/
+
+#langdef en-US "English"
+
+#string STR_FORMSET_TITLE       #language en-US "USB Storage Device"
+#string STR_FORMSET_HELP        #language en-US "Expose media to a USB host."
+#string STR_MAIN_SUBTITLE       #language en-US "Expose media to a USB host"
+#string STR_SERVE_TITLE         #language en-US "USB Storage Device: serving"
+#string STR_EMPTY               #language en-US ""
+
+#string STR_CONTROLLER          #language en-US "USB controller"
+#string STR_CONTROLLER_HELP     #language en-US "The USB peripheral controller (port) the host connects to."
+#string STR_MEDIA               #language en-US "Media (each checked one becomes a LUN):"
+#string STR_MEDIUM_HELP         #language en-US "Expose this whole medium as a LUN. Its partition and file system drivers are disconnected while the host owns it."
+#string STR_WHOLE_HELP          #language en-US "Expose every logical unit of this SCSI device (UFS: all LUNs and the well-known ones, RPMB included) and pass the SCSI commands through to them. The LUNs listed under it are then included anyway."
+#string STR_READ_ONLY           #language en-US "Read-only"
+#string STR_READ_ONLY_HELP      #language en-US "Refuse writes and other changes from the host on every LUN (a read-only medium is always exposed read-only)."
+#string STR_UAS                 #language en-US "USB Attached SCSI (UAS)"
+#string STR_UAS_HELP            #language en-US "Offer UAS next to Bulk-Only Transport; hosts that can take it use it (with streams at SuperSpeed)."
+#string STR_PASS_THRU           #language en-US "SCSI pass-through"
+#string STR_PASS_THRU_HELP      #language en-US "Hand SCSI commands the device does not emulate (INQUIRY, VPD, log pages, ...) to the SCSI unit behind each medium, e.g. a UFS LUN. Whole devices always pass through."
+#string STR_START               #language en-US "Start"
+#string STR_START_HELP          #language en-US "Expose the checked media on the controller until stopped."
+#string STR_NO_MEDIUM           #language en-US "No medium found."
+#string STR_NO_CONTROLLER       #language en-US "No USB peripheral controller found."
+#string STR_NO_DRIVER           #language en-US "The USB storage device driver is not present."
+
+#string STR_STOP                #language en-US "Stop"
+#string STR_STOP_HELP           #language en-US "Stop serving the host (leaving this page stops too)."

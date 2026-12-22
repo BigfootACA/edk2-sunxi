@@ -1,0 +1,40 @@
+## @file
+#  Consumer side of the device tree provider protocols: resolves clocks,
+#  resets, supplies, pinctrl, GPIOs, power domains and PHYs of a DT node.
+#
+#  Copyright (c) 2026, edk2-sunxi contributors. All rights reserved.<BR>
+#  SPDX-License-Identifier: GPL-2.0-or-later
+##
+
+[Defines]
+  INF_VERSION                    = 1.30
+  BASE_NAME                      = FdtDeviceLib
+  FILE_GUID                      = 6c3f5a52-2d2e-4f64-9a0e-5f7b1f1c2a41
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  LIBRARY_CLASS                  = FdtDeviceLib|DXE_DRIVER DXE_RUNTIME_DRIVER UEFI_DRIVER UEFI_APPLICATION
+
+[Sources]
+  FdtDeviceLib.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  Silicon/Common/CommonPkg.dec
+
+[LibraryClasses]
+  BaseLib
+  BaseMemoryLib
+  DebugLib
+  FdtLib
+  MemoryAllocationLib
+  PrintLib
+  UefiBootServicesTableLib
+
+[Protocols]
+  gFdtClockProtocolGuid           ## SOMETIMES_CONSUMES
+  gFdtResetProtocolGuid           ## SOMETIMES_CONSUMES
+  gFdtRegulatorProtocolGuid       ## SOMETIMES_CONSUMES
+  gFdtPinctrlProtocolGuid         ## SOMETIMES_CONSUMES
+  gFdtGpioProtocolGuid            ## SOMETIMES_CONSUMES
+  gFdtPowerDomainProtocolGuid     ## SOMETIMES_CONSUMES
+  gFdtPhyProtocolGuid             ## SOMETIMES_CONSUMES

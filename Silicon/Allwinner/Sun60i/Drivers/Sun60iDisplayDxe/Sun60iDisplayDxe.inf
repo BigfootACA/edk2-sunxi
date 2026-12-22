@@ -1,0 +1,50 @@
+## @file
+#  Allwinner sun60i HDMI framebuffer (DE 3.5.2 + TCON_TV0 + DW HDMI TX):
+#  Graphics Output Protocol.
+#
+#  Copyright (c) 2026, edk2-sunxi contributors. All rights reserved.<BR>
+#  SPDX-License-Identifier: GPL-2.0-or-later
+##
+
+[Defines]
+  INF_VERSION                    = 1.30
+  BASE_NAME                      = Sun60iDisplayDxe
+  FILE_GUID                      = 3b528d74-1f84-4c92-8ee4-f00c93bb3a99
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = Sun60iDisplayDxeEntryPoint
+
+[Sources]
+  Sun60iDisplayDxe.c
+
+[Packages]
+  EmbeddedPkg/EmbeddedPkg.dec
+  MdeModulePkg/MdeModulePkg.dec
+  MdePkg/MdePkg.dec
+  Silicon/Common/CommonPkg.dec
+  Silicon/Synopsys/DesignWare/DesignWare.dec
+
+[LibraryClasses]
+  BaseLib
+  BaseMemoryLib
+  DebugLib
+  DevicePathLib
+  DxeServicesTableLib
+  DwHdmiLib
+  FdtDeviceLib
+  FdtHelperLib
+  FdtLib
+  FrameBufferBltLib
+  IoLib
+  MemoryAllocationLib
+  TimerLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+
+[Protocols]
+  gEfiGraphicsOutputProtocolGuid            ## PRODUCES
+  gEfiDevicePathProtocolGuid                ## PRODUCES
+  gDisplayHandoffProtocolGuid               ## PRODUCES
+
+[Depex]
+  TRUE

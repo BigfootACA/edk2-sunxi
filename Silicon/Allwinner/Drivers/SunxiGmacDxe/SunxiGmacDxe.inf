@@ -1,0 +1,48 @@
+## @file
+#  Allwinner sun60i GMAC (DWC Ethernet QoS 5.20): Simple Network Protocol.
+#
+#  Copyright (c) 2026, edk2-sunxi contributors. All rights reserved.<BR>
+#  SPDX-License-Identifier: GPL-2.0-or-later
+##
+
+[Defines]
+  INF_VERSION                    = 1.30
+  BASE_NAME                      = SunxiGmacDxe
+  FILE_GUID                      = 7d2a9c41-3e85-4b6f-a1d0-92c4e6f35b18
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = SunxiGmacDxeEntryPoint
+
+[Sources]
+  DwcEqos.c
+  DwcEqos.h
+  SunxiGmacDxe.c
+  SunxiGmacSnp.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  MdeModulePkg/MdeModulePkg.dec
+  Silicon/Allwinner/AllwinnerPkg.dec
+  Silicon/Common/CommonPkg.dec
+
+[LibraryClasses]
+  BaseLib
+  BaseMemoryLib
+  DebugLib
+  DevicePathLib
+  DxeServicesTableLib
+  FdtDeviceLib
+  FdtHelperLib
+  FdtLib
+  IoLib
+  MemoryAllocationLib
+  TimerLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+
+[Protocols]
+  gEfiSimpleNetworkProtocolGuid   ## PRODUCES
+  gEfiDevicePathProtocolGuid      ## PRODUCES
+
+[Depex]
+  TRUE

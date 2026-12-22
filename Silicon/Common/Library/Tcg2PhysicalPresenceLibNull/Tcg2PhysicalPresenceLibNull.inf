@@ -1,0 +1,21 @@
+## @file
+#  Tcg2PhysicalPresenceLib without a physical presence interface.
+#
+#  Copyright (c) 2026, edk2-sunxi contributors. All rights reserved.<BR>
+#  SPDX-License-Identifier: GPL-2.0-or-later
+##
+
+[Defines]
+  INF_VERSION                    = 1.30
+  BASE_NAME                      = Tcg2PhysicalPresenceLibNull
+  FILE_GUID                      = f9fa35cd-7244-479a-9c1c-5375349baa61
+  MODULE_TYPE                    = BASE
+  VERSION_STRING                 = 1.0
+  LIBRARY_CLASS                  = Tcg2PhysicalPresenceLib
+
+[Sources]
+  Tcg2PhysicalPresenceLibNull.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  SecurityPkg/SecurityPkg.dec

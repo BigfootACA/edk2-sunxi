@@ -1,0 +1,937 @@
+Subject: [PATCH] plat-sunxi: A733, fTPM CRB, StMM UEFI variables
+
+The whole edk2-sunxi change against a1d9beb, one patch so that
+scripts/patch.sh can tell an applied tree (it reverse-applies each patch):
+- plat-sunxi sun60i_a733 flavor;
+- fTPM CRB (ftpm_crb.c), tee_ta_is_loaded(), CFG_FTPM_CRB_NV_DEFERRED;
+- StMM UEFI variables (#54): variable cache on REE FS (CFG_STMM_SUNXI_VAR_CACHE),
+  PTA_STMM_CMD_SUNXI_FLUSH at boot, the concurrent PTA_SUNXI_VARFLUSH from the OS,
+  StMM run with foreign interrupts masked, CFG_CONCURRENT_SINGLE_INSTANCE_TA,
+  OPTEE_MSG_CMD_SUNXI_INVOKE_NOPREEMPT (runtime services keep foreign interrupts
+  masked for the whole call), so a runtime call never waits for another thread
+  or a pending interrupt with interrupts masked.
+
+---
+diff --git a/core/arch/arm/include/kernel/thread_private_arch.h b/core/arch/arm/include/kernel/thread_private_arch.h
+index 585a38df9..1789009e2 100644
+--- a/core/arch/arm/include/kernel/thread_private_arch.h
++++ b/core/arch/arm/include/kernel/thread_private_arch.h
+@@ -129,6 +129,9 @@ void thread_std_smc_entry(uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3,
+ 			  uint32_t a4, uint32_t a5);
+ uint32_t __thread_std_smc_entry(uint32_t a0, uint32_t a1, uint32_t a2,
+ 				uint32_t a3, uint32_t a4, uint32_t a5);
++/* Yielding calls outside the OP-TEE message protocol (weak, platform). */
++uint32_t plat_std_smc_entry(uint32_t a0, uint32_t a1, uint32_t a2,
++			    uint32_t a3);
+ 
+ void thread_sp_alloc_and_run(struct thread_smc_1_2_regs *args);
+ 
+diff --git a/core/arch/arm/include/pta_stmm.h b/core/arch/arm/include/pta_stmm.h
+index 891647ac4..4922f2bf8 100644
+--- a/core/arch/arm/include/pta_stmm.h
++++ b/core/arch/arm/include/pta_stmm.h
+@@ -21,5 +21,28 @@
+  */
+ #define PTA_STMM_CMD_COMMUNICATE	0
+ 
++/*
++ * Write the StMM variable store cache back to secure storage
++ * (CFG_STMM_SUNXI_VAR_CACHE). No parameters. Call it only from a session
++ * whose normal world client serves storage RPCs (a supplicant).
++ */
++#define PTA_STMM_CMD_SUNXI_FLUSH	0x53580001
++
++/*
++ * edk2-sunxi: the OS writes the UEFI variable cache back through this
++ * concurrent pseudo TA, never through the StMM session, whose busy lock
++ * runtime services would have to wait for with interrupts masked.
++ * Command 0, no parameters. Returns TEE_ERROR_BUSY while another flush runs.
++ */
++#define PTA_SUNXI_VARFLUSH_UUID { 0x3dfb3e93, 0xa4c7, 0x40e0, \
++		{ 0x92, 0x91, 0xbc, 0x11, 0x46, 0xc4, 0x61, 0x8d } }
++#define PTA_SUNXI_VARFLUSH_CMD_FLUSH	0
++
++/*
++ * edk2-sunxi: an OPTEE_MSG_CMD_INVOKE_COMMAND that runs with foreign
++ * interrupts masked, for UEFI runtime services (core/tee/entry_std.c).
++ */
++#define OPTEE_MSG_CMD_SUNXI_INVOKE_NOPREEMPT	0x5358494E
++
+ #endif /* __PTA_STMM_H */
+ 
+diff --git a/core/arch/arm/kernel/stmm_sp.c b/core/arch/arm/kernel/stmm_sp.c
+index 382a629cd..d75723300 100644
+--- a/core/arch/arm/kernel/stmm_sp.c
++++ b/core/arch/arm/kernel/stmm_sp.c
+@@ -7,6 +7,8 @@
+ #include <crypto/crypto.h>
+ #include <keep.h>
+ #include <kernel/abort.h>
++#include <kernel/pseudo_ta.h>
++#include <kernel/spinlock.h>
+ #include <kernel/stmm_sp.h>
+ #include <kernel/tee_ta_manager.h>
+ #include <kernel/thread_private.h>
+@@ -20,10 +22,17 @@
+ #include <tee/tee_pobj.h>
+ #include <tee/tee_svc.h>
+ #include <tee/tee_svc_storage.h>
++#include <stdlib.h>
++#include <string.h>
++#include <util.h>
+ #include <zlib.h>
+ 
+ #include "stmm_sp_ffa.h"
+ 
++#ifdef CFG_STMM_SUNXI_VAR_CACHE
++static TEE_Result stmm_vcache_flush(void);
++#endif
++
+ static const TEE_UUID stmm_uuid = PTA_STMM_UUID;
+ 
+ /*
+@@ -64,6 +73,14 @@ static struct stmm_ctx *stmm_alloc_ctx(const TEE_UUID *uuid)
+ 	spc->ta_ctx.ts_ctx.uuid = *uuid;
+ 	spc->ta_ctx.flags = TA_FLAG_SINGLE_INSTANCE |
+ 			    TA_FLAG_INSTANCE_KEEP_ALIVE;
++#ifdef CFG_STMM_SUNXI_VAR_CACHE
++	/*
++	 * The firmware keeps its session for the runtime variable services;
++	 * the OS supplicant opens a second one to flush the cache. Calls stay
++	 * serialized by the context busy flag (no concurrent single instance).
++	 */
++	spc->ta_ctx.flags |= TA_FLAG_MULTI_SESSION;
++#endif
+ 
+ 	res = vm_info_init(&spc->uctx, &spc->ta_ctx.ts_ctx);
+ 	if (res) {
+@@ -88,6 +105,19 @@ static TEE_Result stmm_enter_user_mode(struct stmm_ctx *spc)
+ 	cntkctl = read_cntkctl();
+ 	write_cntkctl(cntkctl | CNTKCTL_PL0PCTEN);
+ 
++#if defined(ARM64) && defined(CFG_STMM_SUNXI_VAR_CACHE)
++	/*
++	 * Run StMM with foreign (normal world) interrupts masked. UEFI
++	 * runtime services are entered by OSes (Windows) with interrupts
++	 * masked: a foreign interrupt would return OPTEE_SMC_RETURN_RPC_
++	 * FOREIGN_INTR, the caller can only resume at once, the interrupt
++	 * is still pending and the call never makes progress. A variable
++	 * request is short, so it is not preempted at all instead.
++	 */
++	spc->regs.cpsr |= SHIFT_U32(THREAD_EXCP_FOREIGN_INTR,
++				    SPSR_64_DAIF_SHIFT);
++#endif
++
+ #ifdef ARM32
+ 	/* Handle usr_lr in place of __thread_enter_user_mode() */
+ 	thread_set_usr_lr(spc->regs.usr_lr);
+@@ -385,6 +415,19 @@ static TEE_Result stmm_enter_invoke_cmd(struct ts_session *s, uint32_t cmd)
+ 						TEE_PARAM_TYPE_NONE,
+ 						TEE_PARAM_TYPE_NONE);
+ 
++#ifdef CFG_STMM_SUNXI_VAR_CACHE
++	if (cmd == PTA_STMM_CMD_SUNXI_FLUSH) {
++		if (ta_sess->param->types != TEE_PARAM_TYPES(TEE_PARAM_TYPE_NONE,
++							     TEE_PARAM_TYPE_NONE,
++							     TEE_PARAM_TYPE_NONE,
++							     TEE_PARAM_TYPE_NONE))
++			return TEE_ERROR_BAD_PARAMETERS;
++		ts_push_current_session(s);
++		res = stmm_vcache_flush();
++		ts_pop_current_session();
++		return res;
++	}
++#endif
+ 	if (cmd != PTA_STMM_CMD_COMMUNICATE)
+ 		return TEE_ERROR_BAD_PARAMETERS;
+ 
+@@ -514,7 +557,8 @@ static void return_from_sp_helper(bool panic, uint32_t panic_code,
+  * Combined read from secure partition, this will open, read and
+  * close the file object.
+  */
+-static TEE_Result sec_storage_obj_read(unsigned long storage_id, char *obj_id,
++static TEE_Result __maybe_unused
++sec_storage_obj_read(unsigned long storage_id, char *obj_id,
+ 				       unsigned long obj_id_len, void *data,
+ 				       unsigned long len, unsigned long offset,
+ 				       unsigned long flags)
+@@ -566,7 +610,8 @@ out:
+  * Combined write from secure partition, this will create/open, write and
+  * close the file object.
+  */
+-static TEE_Result sec_storage_obj_write(unsigned long storage_id, char *obj_id,
++static TEE_Result __maybe_unused
++sec_storage_obj_write(unsigned long storage_id, char *obj_id,
+ 					unsigned long obj_id_len, void *data,
+ 					unsigned long len, unsigned long offset,
+ 					unsigned long flags)
+@@ -607,6 +652,290 @@ static TEE_Result sec_storage_obj_write(unsigned long storage_id, char *obj_id,
+ }
+ 
+ #define FILENAME "EFI_VARS"
++
++#ifdef CFG_STMM_SUNXI_VAR_CACHE
++/*
++ * Variable store cache (edk2-sunxi). StMM reads the whole store once when it
++ * starts and then writes ranges of it. The first read loads the REE FS object
++ * here (that needs the normal world to serve RPCs: the UEFI supplicant at
++ * boot). Writes only update this copy and widen the dirty range, so they
++ * work while Windows calls SetVariable through the runtime services, where
++ * nobody serves RPCs. The flush (PTA_STMM_CMD_SUNXI_FLUSH at boot, the
++ * concurrent PTA_SUNXI_VARFLUSH from the OS) writes the dirty range back from
++ * a session that does serve them.
++ *
++ * Runtime callers spin with interrupts masked: they must never wait for
++ * another thread. So the OS flush does not go through the StMM context (its
++ * busy lock would be held across REE FS RPCs): the cache is guarded by a
++ * spinlock held only for memcpy, and the flush writes a snapshot.
++ */
++#define STMM_STORAGE_ID TEE_STORAGE_PRIVATE_REE
++
++static struct {
++	uint8_t *buf;		/* CFG_STMM_SUNXI_VAR_STORE_SIZE bytes */
++	size_t size;		/* bytes valid in buf (object size) */
++	size_t dirty_lo;	/* dirty range [dirty_lo, dirty_hi) */
++	size_t dirty_hi;
++	bool loaded;
++	bool exists;		/* the object exists (in storage or in buf) */
++	bool flushing;		/* one flush at a time, the others get BUSY */
++	unsigned int lock;	/* guards all of the above but buf's loading */
++} stmm_vcache = { .lock = SPINLOCK_UNLOCK };
++
++static TEE_Result stmm_vcache_load(unsigned long flags)
++{
++	const struct tee_file_operations *fops = NULL;
++	struct tee_file_handle *fh = NULL;
++	struct ts_session *sess = ts_get_current_session();
++	struct tee_pobj *po = NULL;
++	size_t file_size = 0;
++	size_t read_len = 0;
++	TEE_Result res = TEE_SUCCESS;
++	char obj_id[] = FILENAME;
++
++	if (!stmm_vcache.buf) {
++		stmm_vcache.buf = calloc(1, CFG_STMM_SUNXI_VAR_STORE_SIZE);
++		if (!stmm_vcache.buf)
++			return TEE_ERROR_OUT_OF_MEMORY;
++	}
++
++	fops = tee_svc_storage_file_ops(STMM_STORAGE_ID);
++	if (!fops)
++		return TEE_ERROR_ITEM_NOT_FOUND;
++
++	res = tee_pobj_get(&sess->ctx->uuid, obj_id, strlen(obj_id), flags,
++			   TEE_POBJ_USAGE_OPEN, fops, &po);
++	if (res)
++		return res;
++
++	res = po->fops->open(po, &file_size, &fh);
++	if (res == TEE_ERROR_ITEM_NOT_FOUND) {
++		stmm_vcache.size = 0;
++		stmm_vcache.exists = false;
++		stmm_vcache.loaded = true;
++		res = TEE_SUCCESS;
++		goto out;
++	}
++	if (res)
++		goto out;
++
++	if (file_size > CFG_STMM_SUNXI_VAR_STORE_SIZE) {
++		EMSG("EFI_VARS is %zu bytes, cache holds %d", file_size,
++		     CFG_STMM_SUNXI_VAR_STORE_SIZE);
++		res = TEE_ERROR_STORAGE_NO_SPACE;
++		po->fops->close(&fh);
++		goto out;
++	}
++
++	read_len = file_size;
++	/* The cache is core memory: buf_core, not buf_user. */
++	res = po->fops->read(fh, 0, stmm_vcache.buf, NULL, &read_len);
++	po->fops->close(&fh);
++	if (res == TEE_ERROR_CORRUPT_OBJECT) {
++		/* As the uncached path: drop it, StMM formats a new store */
++		EMSG("EFI_VARS corrupt, removed");
++		po->fops->remove(po);
++		stmm_vcache.size = 0;
++		stmm_vcache.exists = false;
++		stmm_vcache.loaded = true;
++		res = TEE_SUCCESS;
++		goto out;
++	}
++	if (res == TEE_SUCCESS && read_len != file_size)
++		res = TEE_ERROR_CORRUPT_OBJECT;
++	if (res == TEE_SUCCESS) {
++		stmm_vcache.size = file_size;
++		stmm_vcache.exists = true;
++		stmm_vcache.loaded = true;
++	}
++out:
++	tee_pobj_release(po);
++	return res;
++}
++
++static TEE_Result stmm_vcache_read(void *data, size_t len, size_t offset,
++				   unsigned long flags)
++{
++	TEE_Result res = TEE_SUCCESS;
++	uint32_t exceptions = 0;
++	size_t end = 0;
++
++	if (!stmm_vcache.loaded) {
++		res = stmm_vcache_load(flags);
++		if (res)
++			return res;
++	}
++	exceptions = cpu_spin_lock_xsave(&stmm_vcache.lock);
++	if (!stmm_vcache.exists)
++		res = TEE_ERROR_ITEM_NOT_FOUND;
++	else if (ADD_OVERFLOW(offset, len, &end) || end > stmm_vcache.size)
++		res = TEE_ERROR_CORRUPT_OBJECT;
++	else
++		memcpy(data, stmm_vcache.buf + offset, len);
++	cpu_spin_unlock_xrestore(&stmm_vcache.lock, exceptions);
++	return res;
++}
++
++static TEE_Result stmm_vcache_write(const void *data, size_t len,
++				    size_t offset, unsigned long flags)
++{
++	TEE_Result res = TEE_SUCCESS;
++	uint32_t exceptions = 0;
++	size_t end = 0;
++
++	if (!stmm_vcache.loaded) {
++		res = stmm_vcache_load(flags);
++		if (res)
++			return res;
++	}
++	if (ADD_OVERFLOW(offset, len, &end) ||
++	    end > CFG_STMM_SUNXI_VAR_STORE_SIZE)
++		return TEE_ERROR_STORAGE_NO_SPACE;
++	exceptions = cpu_spin_lock_xsave(&stmm_vcache.lock);
++	if (offset > stmm_vcache.size)	/* a hole reads as zero */
++		memset(stmm_vcache.buf + stmm_vcache.size, 0,
++		       offset - stmm_vcache.size);
++	memcpy(stmm_vcache.buf + offset, data, len);
++	if (end > stmm_vcache.size)
++		stmm_vcache.size = end;
++	if (stmm_vcache.dirty_hi == stmm_vcache.dirty_lo) {
++		stmm_vcache.dirty_lo = offset;
++		stmm_vcache.dirty_hi = end;
++	} else {
++		stmm_vcache.dirty_lo = MIN(stmm_vcache.dirty_lo, offset);
++		stmm_vcache.dirty_hi = MAX(stmm_vcache.dirty_hi, end);
++	}
++	stmm_vcache.exists = true;
++	cpu_spin_unlock_xrestore(&stmm_vcache.lock, exceptions);
++	return TEE_SUCCESS;
++}
++
++/*
++ * Write the dirty range back. Any session that serves RPCs may call it: the
++ * object belongs to StMM's UUID whoever flushes. The dirty range is copied
++ * under the spinlock and written without it, so a runtime SetVariable never
++ * waits for the REE FS. Not sec_storage_obj_write(): that one hands the data
++ * on as a user buffer; the snapshot is core memory (buf_core).
++ */
++static TEE_Result stmm_vcache_flush(void)
++{
++	uint32_t flags = TEE_DATA_FLAG_ACCESS_READ |
++			 TEE_DATA_FLAG_ACCESS_WRITE |
++			 TEE_DATA_FLAG_SHARE_READ |
++			 TEE_DATA_FLAG_SHARE_WRITE;
++	const struct tee_file_operations *fops = NULL;
++	struct tee_file_handle *fh = NULL;
++	struct tee_pobj *po = NULL;
++	char obj_id[] = FILENAME;
++	uint32_t exceptions = 0;
++	uint8_t *snap = NULL;
++	size_t lo = 0;
++	size_t hi = 0;
++	TEE_Result res = TEE_SUCCESS;
++
++	exceptions = cpu_spin_lock_xsave(&stmm_vcache.lock);
++	if (stmm_vcache.flushing)
++		res = TEE_ERROR_BUSY;
++	else
++		stmm_vcache.flushing = true;
++	cpu_spin_unlock_xrestore(&stmm_vcache.lock, exceptions);
++	if (res)
++		return res;
++
++	/* Snapshot: the range may grow between the size check and the copy */
++	while (true) {
++		exceptions = cpu_spin_lock_xsave(&stmm_vcache.lock);
++		lo = stmm_vcache.dirty_lo;
++		hi = stmm_vcache.dirty_hi;
++		if (snap && hi - lo <= CFG_STMM_SUNXI_VAR_STORE_SIZE) {
++			memcpy(snap, stmm_vcache.buf + lo, hi - lo);
++			stmm_vcache.dirty_lo = 0;
++			stmm_vcache.dirty_hi = 0;
++		}
++		cpu_spin_unlock_xrestore(&stmm_vcache.lock, exceptions);
++		if (hi == lo || snap)
++			break;
++		/* The whole store: one allocation, no retry */
++		snap = malloc(CFG_STMM_SUNXI_VAR_STORE_SIZE);
++		if (!snap) {
++			res = TEE_ERROR_OUT_OF_MEMORY;
++			goto out;
++		}
++	}
++	if (hi == lo)
++		goto out;
++
++	fops = tee_svc_storage_file_ops(STMM_STORAGE_ID);
++	if (!fops) {
++		res = TEE_ERROR_ITEM_NOT_FOUND;
++		goto undirty;
++	}
++
++	res = tee_pobj_get((TEE_UUID *)&stmm_uuid, obj_id, strlen(obj_id),
++			   flags, TEE_POBJ_USAGE_OPEN, fops, &po);
++	if (res)
++		goto undirty;
++
++	res = po->fops->open(po, NULL, &fh);
++	if (res == TEE_ERROR_ITEM_NOT_FOUND)
++		res = po->fops->create(po, false, NULL, 0, NULL, 0,
++				       NULL, NULL, 0, &fh);
++	/*
++	 * One write per flush: the REE FS commits a write as a whole (new
++	 * blocks and hash tree, then the dirf.db update), so a power cut
++	 * leaves either the old or the new store.
++	 */
++	if (res == TEE_SUCCESS) {
++		res = po->fops->write(fh, lo, snap, NULL, hi - lo);
++		po->fops->close(&fh);
++	}
++	tee_pobj_release(po);
++
++undirty:
++	if (res) {
++		EMSG("EFI_VARS flush [%#zx, %#zx): %#"PRIx32, lo, hi, res);
++		/* Still dirty: merge the range back for the next flush */
++		exceptions = cpu_spin_lock_xsave(&stmm_vcache.lock);
++		if (stmm_vcache.dirty_hi == stmm_vcache.dirty_lo) {
++			stmm_vcache.dirty_lo = lo;
++			stmm_vcache.dirty_hi = hi;
++		} else {
++			stmm_vcache.dirty_lo = MIN(stmm_vcache.dirty_lo, lo);
++			stmm_vcache.dirty_hi = MAX(stmm_vcache.dirty_hi, hi);
++		}
++		cpu_spin_unlock_xrestore(&stmm_vcache.lock, exceptions);
++	}
++out:
++	free(snap);
++	exceptions = cpu_spin_lock_xsave(&stmm_vcache.lock);
++	stmm_vcache.flushing = false;
++	cpu_spin_unlock_xrestore(&stmm_vcache.lock, exceptions);
++	return res;
++}
++
++/*
++ * PTA_SUNXI_VARFLUSH: the OS's flush. Concurrent and with no state, so it
++ * never takes the StMM context's busy lock.
++ */
++static TEE_Result varflush_invoke(void *sess __unused, uint32_t cmd,
++				  uint32_t ptypes,
++				  TEE_Param params[TEE_NUM_PARAMS] __unused)
++{
++	if (cmd != PTA_SUNXI_VARFLUSH_CMD_FLUSH ||
++	    ptypes != TEE_PARAM_TYPES(TEE_PARAM_TYPE_NONE, TEE_PARAM_TYPE_NONE,
++				      TEE_PARAM_TYPE_NONE, TEE_PARAM_TYPE_NONE))
++		return TEE_ERROR_BAD_PARAMETERS;
++
++	return stmm_vcache_flush();
++}
++
++pseudo_ta_register(.uuid = PTA_SUNXI_VARFLUSH_UUID, .name = "sunxi.varflush",
++		   .flags = PTA_DEFAULT_FLAGS | TA_FLAG_CONCURRENT,
++		   .invoke_command_entry_point = varflush_invoke);
++#else
++#define STMM_STORAGE_ID TEE_STORAGE_PRIVATE_RPMB
++#endif
++
+ static void stmm_handle_storage_service(struct thread_scall_regs *regs)
+ {
+ 	uint32_t flags = TEE_DATA_FLAG_ACCESS_READ |
+@@ -614,23 +943,33 @@ static void stmm_handle_storage_service(struct thread_scall_regs *regs)
+ 			 TEE_DATA_FLAG_SHARE_READ |
+ 			 TEE_DATA_FLAG_SHARE_WRITE;
+ 	struct stmm_ffa_storage_req req = { };
+-	char obj_id[] = FILENAME;
+-	size_t obj_id_len = strlen(obj_id);
++	char obj_id[] __maybe_unused = FILENAME;
++	size_t obj_id_len __maybe_unused = strlen(obj_id);
+ 	TEE_Result res = TEE_ERROR_BAD_PARAMETERS;
+ 
+ 	stmm_ffa_get_storage_req(regs, &req);
+ 	switch (req.op) {
+ 	case STMM_FFA_STORAGE_OP_READ:
+-		DMSG("RPMB read");
+-		res = sec_storage_obj_read(TEE_STORAGE_PRIVATE_RPMB, obj_id,
++		DMSG("storage read");
++#ifdef CFG_STMM_SUNXI_VAR_CACHE
++		res = stmm_vcache_read(req.data, req.data_len, req.offset,
++				       flags);
++#else
++		res = sec_storage_obj_read(STMM_STORAGE_ID, obj_id,
+ 					   obj_id_len, req.data, req.data_len,
+ 					   req.offset, flags);
++#endif
+ 		break;
+ 	case STMM_FFA_STORAGE_OP_WRITE:
+-		DMSG("RPMB write");
+-		res = sec_storage_obj_write(TEE_STORAGE_PRIVATE_RPMB, obj_id,
++		DMSG("storage write");
++#ifdef CFG_STMM_SUNXI_VAR_CACHE
++		res = stmm_vcache_write(req.data, req.data_len, req.offset,
++					flags);
++#else
++		res = sec_storage_obj_write(STMM_STORAGE_ID, obj_id,
+ 					    obj_id_len, req.data, req.data_len,
+ 					    req.offset, flags);
++#endif
+ 		break;
+ 	case STMM_FFA_STORAGE_OP_INVALID:
+ 		break;
+diff --git a/core/arch/arm/kernel/thread_optee_smc.c b/core/arch/arm/kernel/thread_optee_smc.c
+index 95ae9ff1e..ceb1279df 100644
+--- a/core/arch/arm/kernel/thread_optee_smc.c
++++ b/core/arch/arm/kernel/thread_optee_smc.c
+@@ -280,11 +280,22 @@ static uint32_t std_smc_entry(uint32_t a0, uint32_t a1, uint32_t a2,
+ 	case OPTEE_SMC_CALL_WITH_REGD_ARG:
+ 		return std_entry_with_regd_arg(reg_pair_to_64(a1, a2), a3);
+ 	default:
+-		EMSG("Unknown SMC 0x%"PRIx32, a0);
+-		return OPTEE_SMC_RETURN_EBADCMD;
++		return plat_std_smc_entry(a0, a1, a2, a3);
+ 	}
+ }
+ 
++/*
++ * Platform hook for yielding calls outside the OP-TEE message protocol,
++ * e.g. a TPM CRB start method. It runs on a normal thread with foreign
++ * interrupts still masked.
++ */
++uint32_t __weak plat_std_smc_entry(uint32_t a0, uint32_t a1 __unused,
++				   uint32_t a2 __unused, uint32_t a3 __unused)
++{
++	EMSG("Unknown SMC 0x%"PRIx32, a0);
++	return OPTEE_SMC_RETURN_EBADCMD;
++}
++
+ /*
+  * Helper routine for the assembly function thread_std_smc_entry()
+  *
+diff --git a/core/arch/arm/plat-sunxi/conf.mk b/core/arch/arm/plat-sunxi/conf.mk
+index 5ac340a71..3e5fa6bd5 100644
+--- a/core/arch/arm/plat-sunxi/conf.mk
++++ b/core/arch/arm/plat-sunxi/conf.mk
+@@ -56,6 +56,62 @@ CFG_TZC380 ?= y
+ CFG_SUNXI_SID ?= y
+ endif
+ 
++
++ifeq ($(PLATFORM_FLAVOR),sun60i_a733)
++# Allwinner A733 (2x Cortex-A76 + 6x Cortex-A55) behind the vendor BL31
++# (TF-A 2.5 with opteed). That BL31 maps 0x48200000 + 14 MiB as secure
++# memory and enters BL32 at the secureos_base boot0 wrote into its head.
++# boot0 loads the "optee" item at the run_addr in its Allwinner head
++# (+0x2c), so the first 4 KiB hold that head ("b +0x1000") and the core
++# is linked at TZDRAM + 0x1000.
++include core/arch/arm/cpu/cortex-armv8-0.mk
++$(call force,CFG_ARM64_core,y)
++$(call force,CFG_WITH_ARM_TRUSTED_FW,y)
++$(call force,CFG_TZC380,n)
++CFG_TEE_LOAD_ADDR ?= 0x48201000
++
++CFG_TZDRAM_START ?= 0x48200000
++CFG_TZDRAM_SIZE  ?= 0x00e00000
++CFG_SHMEM_START  ?= 0x49000000
++CFG_SHMEM_SIZE   ?= 0x00200000
++CFG_TEE_CORE_NB_CORE ?= 8
++CFG_NUM_THREADS ?= 8
++# fTPM over a TPM2 CRB with the Arm SMC start method (ACPI StartMethod 11)
++# for Windows: control area + command/response buffers at the start of
++# the static SHM, entered by a yielding SMC in the Trusted OS range.
++# The GIC is a GICv3 (no OP-TEE GIC driver behind the vendor BL31): at
++# S-EL1 non-secure interrupts are signalled as FIQ, so FIQ must be the
++# foreign (masked) one, or the first one during a yielding call panics
++# in interrupt_main_handler().
++$(call force,CFG_CORE_IRQ_IS_NATIVE_INTR,y)
++CFG_FTPM_CRB ?= y
++CFG_FTPM_CRB_BASE ?= 0x49000000
++CFG_FTPM_CRB_SIZE ?= 0x3000
++CFG_FTPM_CRB_SMC_ID ?= 0x3200f100
++# The TA keeps its NV in TEE storage: refuse to load it from this path and
++# open the CRB session marked for deferred NV writes (TA built with
++# CFG_FTPM_NV_DEFER_CRB=y); a supplicant loads it and flushes.
++CFG_FTPM_CRB_NV_DEFERRED ?= n
++# UEFI variables in StMM (CFG_STMM_PATH=<BL32_AP_MM.fd>): there is no RPMB
++# path, so the store is a REE FS object. Windows calls SetVariable through
++# the firmware runtime services, where nobody serves RPCs, so StMM writes
++# only update a secure copy and the supplicant flushes it
++# (PTA_STMM_CMD_SUNXI_FLUSH at boot, the PTA_SUNXI_VARFLUSH pseudo TA from
++# the OS). The store (variables + FTW working + spare) must fit
++# CFG_STMM_SUNXI_VAR_STORE_SIZE; the copy and a flush snapshot of the same
++# size live in the core heap.
++# Runtime services spin with interrupts masked when OP-TEE has to wait for
++# another thread (nobody serves the wait RPC), which locks up the OS's IPIs.
++# Without CFG_CONCURRENT_SINGLE_INSTANCE_TA every single-instance TA call
++# (fTPM from the OS TPM driver included, across its RPCs) holds one global
++# lock that a StMM call would wait for.
++ifneq ($(CFG_STMM_PATH),)
++CFG_STMM_SUNXI_VAR_CACHE ?= y
++CFG_STMM_SUNXI_VAR_STORE_SIZE ?= 0x24000
++CFG_CORE_HEAP_SIZE ?= 0x80000
++CFG_CONCURRENT_SINGLE_INSTANCE_TA ?= y
++endif
++endif
+ ifeq ($(platform-flavor-armv8),1)
+ $(call force,CFG_WITH_ARM_TRUSTED_FW,y)
+ endif
+diff --git a/core/arch/arm/plat-sunxi/ftpm_crb.c b/core/arch/arm/plat-sunxi/ftpm_crb.c
+new file mode 100644
+index 000000000..1eac62c30
+--- /dev/null
++++ b/core/arch/arm/plat-sunxi/ftpm_crb.c
+@@ -0,0 +1,237 @@
++// SPDX-License-Identifier: BSD-2-Clause
++/*
++ * TPM 2.0 CRB "start method 11" (CRB with Arm SMC) front end for the fTPM TA.
++ *
++ * The normal world (Windows tpm.sys, ACPI TPM2 table StartMethod 11) owns a
++ * CRB control area in the static non-secure shared memory. To run a command
++ * it sets CTRL_START and issues the yielding SMC CFG_FTPM_CRB_SMC_ID with no
++ * other arguments; x0 == 0 on return means the call worked, and the driver
++ * then reads CTRL_START (cleared here) and the response buffer.
++ *
++ * The call runs on a normal OP-TEE thread but never enables foreign
++ * interrupts (unlike the OP-TEE message protocol), so it never returns a
++ * foreign-interrupt RPC the driver could not resume. The fTPM TA must be
++ * built without TEE storage (CFG_FTPM_NV_RAM_ONLY) for the same reason, or,
++ * with CFG_FTPM_CRB_NV_DEFERRED, with CFG_FTPM_NV_DEFER_CRB: a supplicant
++ * loads the TA (and its NV) first and flushes what this path leaves dirty.
++ */
++
++#include <initcall.h>
++#include <kernel/cache_helpers.h>
++#include <kernel/tee_ta_manager.h>
++#include <kernel/thread_private.h>
++#include <mm/core_memprot.h>
++#include <mm/mobj.h>
++#include <sm/optee_smc.h>
++#include <string.h>
++#include <tee_api_defines.h>
++#include <trace.h>
++#include <util.h>
++
++#define FTPM_TA_UUID { 0xbc50d971, 0xd4c9, 0x42c4, \
++	{ 0x82, 0xcb, 0x34, 0x3f, 0xb7, 0xf3, 0x78, 0x96 } }
++#define FTPM_TA_SUBMIT_COMMAND	0
++#define FTPM_TA_CRB_SESSION	0x43524221	/* TA_FTPM_CRB_SESSION, "CRB!" */
++
++/* TCG PC Client Platform TPM Profile, CRB control area */
++struct crb_ctrl {
++	uint32_t req;
++	uint32_t sts;
++	uint32_t cancel;
++	uint32_t start;
++	uint32_t int_enable;
++	uint32_t int_sts;
++	uint32_t cmd_size;
++	uint32_t cmd_laddr;
++	uint32_t cmd_haddr;
++	uint32_t rsp_size;
++	uint64_t rsp_addr;
++} __packed;
++
++#define CRB_CTRL_REQ_CMD_READY	BIT(0)
++#define CRB_CTRL_REQ_GO_IDLE	BIT(1)
++#define CRB_CTRL_STS_ERROR	BIT(0)
++#define CRB_CTRL_STS_IDLE	BIT(1)
++#define CRB_CTRL_START_INVOKE	BIT(0)
++
++/*
++ * Layout inside [CFG_FTPM_CRB_BASE, +CFG_FTPM_CRB_SIZE): the control area
++ * at 0, command buffer at CRB_CMD_OFFS, response buffer at CRB_RSP_OFFS.
++ * The firmware (ACPI TPM2 table) publishes the same values; the buffer
++ * addresses the driver writes are still checked against the window.
++ */
++#define CRB_CMD_OFFS	0x1000
++#define CRB_RSP_OFFS	0x2000
++#define CRB_BUF_SIZE	0x1000
++
++static struct tee_ta_session_head ftpm_sessions =
++	TAILQ_HEAD_INITIALIZER(ftpm_sessions);
++static uint32_t ftpm_sess_id;
++static struct mobj *crb_mobj;
++static struct crb_ctrl *crb;
++
++static TEE_Result crb_init(void)
++{
++	crb = phys_to_virt(CFG_FTPM_CRB_BASE, MEM_AREA_NSEC_SHM,
++			   CFG_FTPM_CRB_SIZE);
++	crb_mobj = mobj_shm_alloc(CFG_FTPM_CRB_BASE, CFG_FTPM_CRB_SIZE, 0);
++	if (!crb || !crb_mobj) {
++		EMSG("fTPM CRB: 0x%x+0x%x is not in the static SHM",
++		     CFG_FTPM_CRB_BASE, CFG_FTPM_CRB_SIZE);
++		crb = NULL;
++		return TEE_SUCCESS;
++	}
++
++	memset(crb, 0, CFG_FTPM_CRB_SIZE);
++	/*
++	 * Always ready: with the SMC start method the driver writes
++	 * cmdReady/goIdle without an SMC, so an idle bit set here would
++	 * never clear and tpm.sys fails to start (0xC0000186).
++	 */
++	crb->sts = 0;
++	crb->cmd_size = CRB_BUF_SIZE;
++	crb->cmd_laddr = CFG_FTPM_CRB_BASE + CRB_CMD_OFFS;
++	crb->rsp_size = CRB_BUF_SIZE;
++	crb->rsp_addr = CFG_FTPM_CRB_BASE + CRB_RSP_OFFS;
++	cache_op_inner(DCACHE_AREA_CLEAN, crb, CFG_FTPM_CRB_SIZE);
++	IMSG("fTPM CRB at 0x%x, SMC 0x%x", CFG_FTPM_CRB_BASE,
++	     CFG_FTPM_CRB_SMC_ID);
++	return TEE_SUCCESS;
++}
++driver_init(crb_init);
++
++/* Offset of [pa, pa + size) inside the CRB window, or -1. */
++static long crb_offset(uint64_t pa, uint32_t size)
++{
++	uint64_t end = 0;
++
++	if (!size || ADD_OVERFLOW(pa, size, &end) ||
++	    pa < CFG_FTPM_CRB_BASE + CRB_CMD_OFFS ||
++	    end > CFG_FTPM_CRB_BASE + CFG_FTPM_CRB_SIZE)
++		return -1;
++	return pa - CFG_FTPM_CRB_BASE;
++}
++
++static TEE_Result ftpm_session(struct tee_ta_session **sess)
++{
++	static const TEE_UUID uuid = FTPM_TA_UUID;
++	TEE_Identity clnt = { .login = TEE_LOGIN_REE_KERNEL };
++	TEE_ErrorOrigin eo = TEE_ORIGIN_TEE;
++	struct tee_ta_param param = { };
++	TEE_Result res = TEE_SUCCESS;
++
++	if (!ftpm_sess_id) {
++#ifdef CFG_FTPM_CRB_NV_DEFERRED
++		/*
++		 * Loading the TA reads its NV from TEE storage, which takes
++		 * RPCs this call cannot make: a supplicant (UEFI, or the OS
++		 * driver) must have opened it first over the OP-TEE message
++		 * ABI. The CRB session is marked so the TA keeps NV changes
++		 * dirty until that supplicant flushes them.
++		 */
++		if (!tee_ta_is_loaded(&uuid)) {
++			EMSG("fTPM CRB: TA not loaded by a supplicant yet");
++			return TEE_ERROR_STORAGE_NOT_AVAILABLE;
++		}
++		param.types = TEE_PARAM_TYPES(TEE_PARAM_TYPE_VALUE_INPUT,
++					      TEE_PARAM_TYPE_NONE,
++					      TEE_PARAM_TYPE_NONE,
++					      TEE_PARAM_TYPE_NONE);
++		param.u[0].val.a = FTPM_TA_CRB_SESSION;
++#endif
++		res = tee_ta_open_session(&eo, &ftpm_sess_id, &ftpm_sessions,
++					  &uuid, &clnt, TEE_TIMEOUT_INFINITE,
++					  &param);
++		if (res) {
++			EMSG("fTPM CRB: open session: %#"PRIx32" (origin %u)",
++			     res, eo);
++			ftpm_sess_id = 0;
++			return res;
++		}
++	}
++
++	*sess = tee_ta_get_session(ftpm_sess_id, true, &ftpm_sessions);
++	return *sess ? TEE_SUCCESS : TEE_ERROR_BAD_STATE;
++}
++
++static TEE_Result crb_run(void)
++{
++	struct tee_ta_param param = { };
++	struct tee_ta_session *sess = NULL;
++	TEE_ErrorOrigin eo = TEE_ORIGIN_TEE;
++	uint64_t cmd_pa = 0;
++	uint32_t cmd_size = 0;
++	uint64_t rsp_pa = 0;
++	uint32_t rsp_size = 0;
++	long cmd_offs = 0;
++	long rsp_offs = 0;
++	TEE_Result res = TEE_SUCCESS;
++
++	cmd_pa = ((uint64_t)crb->cmd_haddr << 32) | crb->cmd_laddr;
++	cmd_size = crb->cmd_size;
++	rsp_pa = crb->rsp_addr;
++	rsp_size = crb->rsp_size;
++	cmd_offs = crb_offset(cmd_pa, cmd_size);
++	rsp_offs = crb_offset(rsp_pa, rsp_size);
++	if (cmd_offs < 0 || rsp_offs < 0)
++		return TEE_ERROR_BAD_PARAMETERS;
++
++	/* The driver maps the window uncached: drop any stale lines. */
++	cache_op_inner(DCACHE_AREA_INVALIDATE, (uint8_t *)crb + cmd_offs,
++		       cmd_size);
++
++	res = ftpm_session(&sess);
++	if (res)
++		return res;
++
++	param.types = TEE_PARAM_TYPES(TEE_PARAM_TYPE_MEMREF_INPUT,
++				      TEE_PARAM_TYPE_MEMREF_INOUT,
++				      TEE_PARAM_TYPE_NONE,
++				      TEE_PARAM_TYPE_NONE);
++	param.u[0].mem.mobj = crb_mobj;
++	param.u[0].mem.offs = cmd_offs;
++	param.u[0].mem.size = cmd_size;
++	param.u[1].mem.mobj = crb_mobj;
++	param.u[1].mem.offs = rsp_offs;
++	param.u[1].mem.size = rsp_size;
++
++	res = tee_ta_invoke_command(&eo, sess, NSAPP_IDENTITY,
++				    TEE_TIMEOUT_INFINITE,
++				    FTPM_TA_SUBMIT_COMMAND, &param);
++	tee_ta_put_session(sess);
++	if (res)
++		EMSG("fTPM CRB: command: %#"PRIx32" (origin %u)", res, eo);
++
++	cache_op_inner(DCACHE_AREA_CLEAN_INV, (uint8_t *)crb + rsp_offs,
++		       rsp_size);
++	return res;
++}
++
++uint32_t plat_std_smc_entry(uint32_t a0, uint32_t a1 __unused,
++			    uint32_t a2 __unused, uint32_t a3 __unused)
++{
++	TEE_Result res = TEE_SUCCESS;
++
++	if (a0 != CFG_FTPM_CRB_SMC_ID) {
++		EMSG("Unknown SMC 0x%"PRIx32, a0);
++		return OPTEE_SMC_RETURN_EBADCMD;
++	}
++	if (!crb)
++		return OPTEE_SMC_RETURN_ENOTAVAIL;
++
++	cache_op_inner(DCACHE_AREA_INVALIDATE, crb, sizeof(*crb));
++	if (crb->start & CRB_CTRL_START_INVOKE) {
++		res = crb_run();
++		crb->sts = res ? CRB_CTRL_STS_ERROR : 0;
++		crb->start = 0;
++	}
++	/*
++	 * The fTPM has no idle state and the driver only traps in for
++	 * CTRL_START, so cmdReady/goIdle are acknowledged without ever
++	 * reporting idle (see crb_init()).
++	 */
++	crb->req = 0;
++	cache_op_inner(DCACHE_AREA_CLEAN_INV, crb, sizeof(*crb));
++
++	return OPTEE_SMC_RETURN_OK;
++}
+diff --git a/core/arch/arm/plat-sunxi/platform_config.h b/core/arch/arm/plat-sunxi/platform_config.h
+index 357b8ac83..5d845e3d6 100644
+--- a/core/arch/arm/plat-sunxi/platform_config.h
++++ b/core/arch/arm/plat-sunxi/platform_config.h
+@@ -60,6 +60,10 @@
+ #define CONSOLE_UART_BASE	0x01c28000 /* UART0 */
+ #endif
+ 
++#if defined(PLATFORM_FLAVOR_sun60i_a733)
++#define CONSOLE_UART_BASE	0x02500000 /* UART0, firmware console */
++#endif
++
+ #if defined(PLATFORM_FLAVOR_sun50i_a133)
+ #define SUNXI_SMC_BASE		0x04800000
+ #define CONSOLE_UART_BASE	0x05000000 /* UART0 */
+diff --git a/core/arch/arm/plat-sunxi/sub.mk b/core/arch/arm/plat-sunxi/sub.mk
+index 6fefa6277..a50e25441 100644
+--- a/core/arch/arm/plat-sunxi/sub.mk
++++ b/core/arch/arm/plat-sunxi/sub.mk
+@@ -2,3 +2,4 @@ global-incdirs-y += .
+ srcs-y += main.c
+ srcs-$(CFG_ARM32_core) += plat_init.S
+ srcs-$(CFG_ARM32_core) += psci.c
++srcs-$(CFG_FTPM_CRB) += ftpm_crb.c
+diff --git a/core/include/kernel/tee_ta_manager.h b/core/include/kernel/tee_ta_manager.h
+index 3164cee7a..ce24ba5ba 100644
+--- a/core/include/kernel/tee_ta_manager.h
++++ b/core/include/kernel/tee_ta_manager.h
+@@ -137,6 +137,9 @@ TEE_Result tee_ta_close_session(uint32_t id,
+ struct tee_ta_session *tee_ta_find_session(uint32_t id,
+ 			struct tee_ta_session_head *open_sessions);
+ 
++/* Is an instance of the TA with this UUID loaded (single-instance TAs)? */
++bool tee_ta_is_loaded(const TEE_UUID *uuid);
++
+ struct tee_ta_session *tee_ta_get_session(uint32_t id, bool exclusive,
+ 			struct tee_ta_session_head *open_sessions);
+ 
+diff --git a/core/kernel/tee_ta_manager.c b/core/kernel/tee_ta_manager.c
+index c78a18fe1..028676531 100644
+--- a/core/kernel/tee_ta_manager.c
++++ b/core/kernel/tee_ta_manager.c
+@@ -345,6 +345,17 @@ static struct tee_ta_ctx *tee_ta_context_find(const TEE_UUID *uuid)
+ 	return NULL;
+ }
+ 
++bool tee_ta_is_loaded(const TEE_UUID *uuid)
++{
++	bool loaded = false;
++
++	mutex_lock(&tee_ta_mutex);
++	loaded = tee_ta_context_find(uuid) != NULL;
++	mutex_unlock(&tee_ta_mutex);
++
++	return loaded;
++}
++
+ /* check if requester (client ID) matches session initial client */
+ static TEE_Result check_client(struct tee_ta_session *s, const TEE_Identity *id)
+ {
+diff --git a/core/tee/entry_std.c b/core/tee/entry_std.c
+index 33f61e50f..a73715b7f 100644
+--- a/core/tee/entry_std.c
++++ b/core/tee/entry_std.c
+@@ -17,6 +17,9 @@
+ #include <mm/core_mmu.h>
+ #include <mm/mobj.h>
+ #include <optee_msg.h>
++#ifdef CFG_STMM_SUNXI_VAR_CACHE
++#include <pta_stmm.h>
++#endif
+ #include <string.h>
+ #include <tee/entry_std.h>
+ #include <tee/tee_cryp_utl.h>
+@@ -690,10 +693,24 @@ TEE_Result __weak tee_entry_std(struct optee_msg_arg *arg, uint32_t num_params)
+ TEE_Result __tee_entry_std(struct optee_msg_arg *arg, uint32_t num_params)
+ {
+ 	TEE_Result res = TEE_SUCCESS;
++	uint32_t cmd = arg->cmd;
+ 
++#ifdef CFG_STMM_SUNXI_VAR_CACHE
++	/*
++	 * edk2-sunxi: UEFI runtime services call StMM with interrupts masked
++	 * in the normal world. A foreign interrupt would return
++	 * OPTEE_SMC_RETURN_RPC_FOREIGN_INTR, the caller can only resume at
++	 * once with the interrupt still pending, and the call never makes
++	 * progress. This INVOKE_COMMAND leaves foreign interrupts masked
++	 * (STD threads start with them masked) for the whole call.
++	 */
++	if (cmd == OPTEE_MSG_CMD_SUNXI_INVOKE_NOPREEMPT)
++		cmd = OPTEE_MSG_CMD_INVOKE_COMMAND;
++	else
++#endif
+ 	/* Enable foreign interrupts for STD calls */
+ 	thread_set_foreign_intr(true);
+-	switch (arg->cmd) {
++	switch (cmd) {
+ 	case OPTEE_MSG_CMD_OPEN_SESSION:
+ 		entry_open_session(arg, num_params);
+ 		break;

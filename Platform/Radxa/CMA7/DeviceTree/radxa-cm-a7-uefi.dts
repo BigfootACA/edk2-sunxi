@@ -1,0 +1,175 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+/*
+ * Radxa CM-A7 firmware device tree: the vendor board tree (BSP
+ * cm_a73_rpi_cm5_io), the common UEFI additions and the board overrides
+ * below. Carrier devices (PCIe switch, SATA, M.2) are not described.
+ */
+
+#include "radxa-cm-a7.dts"
+#include "uefi-common.dtsi"
+#include <a733-uefi-opps.dtsi>
+#include <dt-bindings/firmware/smbios.h>
+#include <smbios/a733.dtsi>
+
+/ {
+	/* The module identifies itself, whatever carrier it is on. */
+	model = "Radxa CM-A7";
+	compatible = "radxa,cm-a7", "radxa,a733", "arm,sun60iw2p1", "allwinner,sun60i-a733";
+
+	smbios {
+		version = <3 8 0>;
+
+		table@1 {
+			type = <SMBIOS_TYPE_SYSTEM_INFORMATION>;
+			manufacturer = "Radxa";
+			product-name = "CM-A7";
+			family = "CM";
+			wake-up-type = <SMBIOS_WAKEUP_POWER_SWITCH>;
+			fill-from-system = "serial-number", "uuid";
+		};
+
+		table@2 {
+			type = <SMBIOS_TYPE_BASEBOARD_INFORMATION>;
+			manufacturer = "Radxa";
+			product-name = "CM-A7";
+			feature-flags = <0x0d>;		/* hosting, removable, replaceable */
+			chassis-handle = <&smbios_chassis>;
+			board-type = <8>;		/* processor/memory module */
+			fill-from-system = "serial-number";
+		};
+
+		smbios_chassis: table@3 {
+			type = <SMBIOS_TYPE_SYSTEM_ENCLOSURE>;
+			manufacturer = "Radxa";
+			chassis-type = <SMBIOS_CHASSIS_EMBEDDED_PC>;
+			boot-up-state = <SMBIOS_CHASSIS_STATE_SAFE>;
+			power-supply-state = <SMBIOS_CHASSIS_STATE_SAFE>;
+			thermal-state = <SMBIOS_CHASSIS_STATE_SAFE>;
+			security-status = <2>;		/* unknown */
+			fill-from-system = "serial-number";
+		};
+	};
+
+	chosen {
+		allwinner,usb-device = <&udc>;	/* the Fastboot port */
+		edk2,shutdown-resets;		/* bench module: no power switch in reach */
+	};
+};
+
+/* The firmware drives only the SoC RTC (the vendor tree uses the HYM8563); no 32 kHz crystal fitted. */
+&rtc {
+	allwinner,calibrate-internal-oscillator;
+	status = "okay";
+};
+
+&gpadc0 {
+	channel_num = <7>;
+	channel_select = <0x7f>;
+	channel_data_select = <0x7f>;
+};
+
+/* GIC maintenance interrupt (PPI 9) for EL2; the unused top 40 SPIs serve as MBIs. */
+&gic {
+	interrupts = <GIC_PPI 9 IRQ_TYPE_LEVEL_HIGH>;
+	mbi-ranges = <248 40>;
+	mbi-alias = <0x0 0x03400000>;
+};
+
+/* OP-TEE static shared memory; its first 12 KiB are the fTPM CRB window. */
+&{/reserved-memory} {
+	optee-shm@49000000 {
+		reg = <0x0 0x49000000 0x0 0x00200000>;
+		no-map;
+	};
+};
+
+/* The fTPM CRB uses CPU physical addresses through both parent buses. */
+&{/firmware} {
+	#address-cells = <2>;
+	#size-cells = <2>;
+	ranges;
+};
+
+&{/firmware/optee} {
+	#address-cells = <2>;
+	#size-cells = <2>;
+	ranges;
+
+	tpm@49000000 {
+		compatible = "edk2-sunxi,optee-ftpm-crb";
+		reg = <0x0 0x49000000 0x0 0x3000>;
+		arm,smc-id = <0x3200f100>;
+	};
+
+	/*
+	 * fTPM NV (OP-TEE REE FS) raw area on onboard eMMC (sdc2): 15.5..16 MiB,
+	 * between the boot_package (12 MiB, up to 3.5 MiB) and the first GPT
+	 * partition (16 MiB). Firmware checks it against the GPT before use.
+	 */
+	rawfs {
+		compatible = "edk2-sunxi,optee-rawfs";
+		storage = <&sdc2>;
+		offset = <0x0 0x00f80000>;
+		size = <0x0 0x00080000>;
+	};
+};
+
+/* No UHS mode proven on this module yet: firmware stays at 3.3 V HS. */
+&sdc0 {
+	no-1-8-v;
+};
+
+/* As on the Cubie A7Z, plus the PHY provider link no vendor node of this board makes. */
+&serdes {
+	allwinner,phy-provider = <&serdes>;
+	clocks = <&ccu CLK_SERDES_PHY_CFG>,
+		 <&rtc_ccu CLK_RTC_DCXO_SERDES0>,
+		 <&rtc_ccu CLK_RTC_DCXO_SERDES1>,
+		 <&ccu CLK_USB2_U2_PIPE>,
+		 <&ccu CLK_PCIE0_AUX>,
+		 <&ccu CLK_PCIE0_AXI_SLV>;
+	clock-names = "serdes-clk",
+		      "dcxo-serdes0-clk",
+		      "dcxo-serdes1-clk",
+		      "usb3-pipe-ccu",
+		      "pcie-aux",
+		      "pcie-axi-slv";
+	assigned-clocks = <&ccu CLK_PCIE0_AXI_SLV>;
+	assigned-clock-rates = <400000000>;
+	resets = <&ccu RST_BUS_SERDES>,
+		 <&ccu RST_BUS_PCIE0_PWRUP>,
+		 <&ccu RST_BUS_PCIE0>;
+	reset-names = "serdes-reset",
+		      "pcie-pwrup",
+		      "pcie";
+	power-domains = <&pd SUN60IW2_PCK_PCIE>;
+};
+
+/* USB0 (USB_OTG on the CM5 connector, peripheral only) PHY. */
+&soc {
+	usb0_phy: phy@4100400 {
+		compatible = "allwinner,sunxi-otg-phy";
+		reg = <0x0 0x04100400 0x0 0x100>,
+		      <0x0 0x03000000 0x0 0x300>;
+		reg-names = "u2_base", "res_base";
+		clocks = <&ccu CLK_RES_DCAP_24M>;
+		clock-names = "res_dcap";
+		allwinner,rescal-port = <0>;
+		phy_range = <0x188>;
+		#phy-cells = <0>;
+	};
+};
+
+&udc {
+	phys = <&usb0_phy>;
+	phy-names = "usb2-phy";
+};
+
+/*
+ * KDNET (USB EEM) runs on the DWC3 as a peripheral. On the Taco carrier
+ * only its SuperSpeed lanes reach a connector, so the link is SS only.
+ */
+&xhci2 {
+	dr_mode = "peripheral";
+	edk2,kdnet-super-speed;
+};

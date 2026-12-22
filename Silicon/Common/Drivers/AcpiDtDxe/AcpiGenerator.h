@@ -1,0 +1,25 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+#ifndef ACPI_GENERATOR_H_
+#define ACPI_GENERATOR_H_
+
+#include <Protocol/AcpiTable.h>
+
+#define ACPI_GENERATOR_PROTOCOL_GUID \
+  { 0xED5655BF, 0xDCE6, 0x43EC, { 0x99, 0xF5, 0x7A, 0x72, 0x3A, 0xEE, 0xB7, 0xB6 } }
+
+#define ACPI_GENERATOR_ENABLE_VARIABLE  L"Generate"
+
+typedef struct _ACPI_GENERATOR_PROTOCOL ACPI_GENERATOR_PROTOCOL;
+
+typedef
+EFI_STATUS
+(EFIAPI *ACPI_GENERATOR_GENERATE)(
+  IN ACPI_GENERATOR_PROTOCOL  *This,
+  IN EFI_ACPI_TABLE_PROTOCOL  *AcpiTable  OPTIONAL
+  );
+
+struct _ACPI_GENERATOR_PROTOCOL {
+  ACPI_GENERATOR_GENERATE    Generate;
+};
+
+#endif // ACPI_GENERATOR_H_

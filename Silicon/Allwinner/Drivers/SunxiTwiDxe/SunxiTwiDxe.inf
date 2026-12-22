@@ -1,0 +1,40 @@
+## @file
+#  Allwinner TWI (I2C) host: FDT_I2C_BUS_PROTOCOL provider.
+#
+#  Copyright (c) 2026, edk2-sunxi contributors. All rights reserved.<BR>
+#  SPDX-License-Identifier: GPL-2.0-or-later
+##
+
+[Defines]
+  INF_VERSION                    = 1.30
+  BASE_NAME                      = SunxiTwiDxe
+  FILE_GUID                      = 4e7a1c93-2b6d-4f80-9e15-a3c7d2b8f064
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = SunxiTwiDxeEntryPoint
+
+[Sources]
+  SunxiTwiDxe.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  Silicon/Allwinner/AllwinnerPkg.dec
+  Silicon/Common/CommonPkg.dec
+
+[LibraryClasses]
+  BaseLib
+  DebugLib
+  FdtDeviceLib
+  FdtHelperLib
+  FdtLib
+  IoLib
+  MemoryAllocationLib
+  TimerLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+
+[Protocols]
+  gFdtI2cBusProtocolGuid          ## PRODUCES
+
+[Depex]
+  TRUE

@@ -1,0 +1,31 @@
+## @file
+#  Manual RTL8125B tally DMA coherency test for CM-A7 + Taco.
+#  SPDX-License-Identifier: GPL-2.0-or-later
+##
+
+[Defines]
+  INF_VERSION                    = 1.30
+  BASE_NAME                      = RtlDmaTest
+  FILE_GUID                      = 16a16468-ae72-4e99-9201-c7124de23700
+  MODULE_TYPE                    = UEFI_APPLICATION
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = RtlDmaTest
+
+[Sources]
+  RtlDmaTest.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+
+[LibraryClasses]
+  BaseLib
+  BaseMemoryLib
+  CacheMaintenanceLib
+  IoLib
+  UefiApplicationEntryPoint
+  UefiBootServicesTableLib
+  UefiLib
+
+[Protocols]
+  gEfiPciIoProtocolGuid
+

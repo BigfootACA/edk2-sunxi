@@ -1,0 +1,10 @@
+Unmodified copy of edk2-platforms Drivers/OpTee/OpteeRpmbPkg
+(https://github.com/tianocore/edk2-platforms, commit
+d1b297b2aa693fc723ac883866c925e9d04260c9, 2025-08-12, matching the edk2
+submodule). Copyright (c) 2020, Linaro Ltd.; BSD-2-Clause-Patent.
+
+Used by Platform/Common/StandaloneMm (StMM for OP-TEE): OpTeeRpmbFv.inf is the
+variable store FVB, which reaches OP-TEE storage through FF-A; FixupPcd.inf
+points the variable/FTW PCDs at its memory buffers. Only these five files are
+needed, so edk2-platforms is not a submodule. Keep them unmodified; update by
+copying a newer upstream revision and noting it here.

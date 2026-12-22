@@ -1,0 +1,330 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+import helpers
+from helpers import (TOOLS_DIR, requires_vendor, run_cli, synthetic_boot0,
+                     synthetic_package)
+from sunxi import media, toc1
+import sunxi_media
+
+FLASH_SH = os.path.join(TOOLS_DIR, "flash.sh")
+MIB = 1 << 20
+DISK_SIZE = 16 * MIB  # stand-in "device" for flash.sh; package lands at 12 MiB
+
+
+class OffsetTests(unittest.TestCase):
+    def test_vendor_offsets(self):
+        sd = media.MEDIA["sd"]
+        self.assertEqual((sd.boot0_offset, sd.package_offset),
+                         (256 * 512, 24576 * 512))
+        self.assertEqual(media.MEDIA["emmc"].boot0_offset, 256 * 512)
+        self.assertEqual(media.MEDIA["emmc"].package_offset, 24576 * 512)
+        ufs = media.MEDIA["ufs"]
+        self.assertEqual((ufs.boot0_offset, ufs.package_offset),
+                         (2064 * 512, 24576 * 512))
+        nor = media.MEDIA["spinor"]
+        self.assertEqual((nor.boot0_offset, nor.package_offset), (0, 0x40000))
+
+    def test_boot0_names(self):
+        self.assertEqual(media.MEDIA["sd"].boot0_file, "boot0_sdcard.bin")
+        self.assertEqual(media.MEDIA["ufs"].boot0_file, "boot0_ufs.bin")
+        self.assertEqual(media.MEDIA["spinor"].boot0_file, "boot0_spinor.bin")
+
+    def test_parse_size(self):
+        for text, want in (("16M", 16 * MIB), ("8m", 8 * MIB),
+                           ("512K", 512 << 10), ("1G", 1 << 30),
+                           ("4096", 4096), ("0x100000", MIB)):
+            self.assertEqual(media.parse_size(text), want)
+        for text in ("", "M", "1.5M", "-1", "16MB"):
+            with self.assertRaises(media.MediaError):
+                media.parse_size(text)
+
+
+class ImageTests(unittest.TestCase):
+    def setUp(self):
+        self.boot0 = synthetic_boot0()
+        self.package, _ = synthetic_package()
+
+    def test_block_media_images(self):
+        for name in ("sd", "emmc", "ufs"):
+            lay = media.MEDIA[name]
+            img = media.build_image(name, self.boot0, self.package)
+            end = lay.package_offset + len(self.package)
+            self.assertEqual(len(img), (end + MIB - 1) // MIB * MIB, name)
+            self.assertEqual(
+                img[lay.boot0_offset:lay.boot0_offset + len(self.boot0)],
+                self.boot0)
+            self.assertEqual(img[lay.package_offset:end], self.package)
+            self.assertFalse(any(img[:lay.boot0_offset]), name)
+            self.assertFalse(any(img[end:]), name)
+
+    def test_spinor_image(self):
+        img = media.build_image("spinor", self.boot0, self.package)
+        self.assertEqual(len(img), 16 * MIB)
+        self.assertEqual(img[:len(self.boot0)], self.boot0)
+        self.assertEqual(img[0x40000:0x40000 + len(self.package)],
+                         self.package)
+        self.assertEqual(set(img[0x40000 + len(self.package):]), {0xFF})
+        img = media.build_image("spinor", self.boot0, self.package, 8 * MIB)
+        self.assertEqual(len(img), 8 * MIB)
+
+    def test_disk_package_boundary(self):
+        exact, _ = synthetic_package(sizes=(0x37f000, 256, 256))
+        over, _ = synthetic_package(sizes=(0x380000, 256, 256))
+        self.assertEqual(len(exact), 0x380000)
+        self.assertEqual(len(over), len(exact) + toc1.PACKAGE_ALIGN)
+        self.assertFalse(toc1.verify(over))
+        for name in ("sd", "emmc", "ufs"):
+            lay = media.check_inputs(name, self.boot0, exact)
+            self.assertEqual(lay.package_offset + len(exact), 0xf80000)
+            with self.assertRaisesRegex(media.MediaError, "disk window"):
+                media.build_image(name, self.boot0, over)
+        self.assertEqual(len(media.build_image("spinor", self.boot0, over)), 16 * MIB)
+
+    def test_spinor_too_small(self):
+        with self.assertRaises(media.MediaError):
+            media.build_image("spinor", self.boot0, self.package, 0x40000)
+        big, _ = synthetic_package(sizes=(2 * MIB, 10, 10))
+        with self.assertRaises(media.MediaError):
+            media.build_image("spinor", self.boot0, big, 2 * MIB)
+        # but it fits in the default 16 MiB
+        self.assertEqual(len(media.build_image("spinor", self.boot0, big)),
+                         16 * MIB)
+
+    def test_boot0_overlapping_package(self):
+        huge = synthetic_boot0(0x40000 + 0x1000)
+        with self.assertRaises(media.MediaError):
+            media.build_image("spinor", huge, self.package)
+        # the same boot0 is fine on SD (package is 12 MiB in)
+        media.build_image("sd", huge, self.package)
+
+    def test_input_validation(self):
+        with self.assertRaises(media.MediaError):
+            media.build_image("sd", self.package, self.package)  # no eGON
+        with self.assertRaises(media.MediaError):
+            media.build_image("sd", self.boot0, self.boot0)  # not a TOC1
+        bad = bytearray(self.package)
+        bad[0x900] ^= 1
+        with self.assertRaises(media.MediaError):
+            media.build_image("sd", self.boot0, bytes(bad))  # bad add_sum
+
+
+class CliTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.boot0 = os.path.join(self.tmp.name, "boot0.bin")
+        self.package = os.path.join(self.tmp.name, "pkg.fex")
+        with open(self.boot0, "wb") as f:
+            f.write(synthetic_boot0())
+        with open(self.package, "wb") as f:
+            f.write(synthetic_package()[0])
+
+    def test_build(self):
+        out = os.path.join(self.tmp.name, "sd.img")
+        status, _, _ = run_cli(sunxi_media, "build", "--media", "sd",
+                               "--boot0", self.boot0, "--package",
+                               self.package, "-o", out)
+        self.assertEqual(status, 0)
+        with open(out, "rb") as f, open(self.package, "rb") as p:
+            img = f.read()
+            self.assertEqual(img[24576 * 512:][:0x4000], p.read())
+
+    def test_build_spinor_size(self):
+        out = os.path.join(self.tmp.name, "nor.img")
+        args = ("build", "--media", "spinor", "--boot0", self.boot0,
+                "--package", self.package, "-o", out)
+        self.assertEqual(run_cli(sunxi_media, *args)[0], 0)
+        self.assertEqual(os.path.getsize(out), 16 * MIB)
+        self.assertEqual(run_cli(sunxi_media, *args, "--spinor-size",
+                                 "8M")[0], 0)
+        self.assertEqual(os.path.getsize(out), 8 * MIB)
+        status, _, err = run_cli(sunxi_media, *args, "--spinor-size", "256K")
+        self.assertEqual(status, 1)
+        self.assertIn("beyond", err)
+
+    def test_build_help_warns_about_partition_table(self):
+        status, out, _ = run_cli(sunxi_media, "build", "--help")
+        self.assertEqual(status, 0)
+        self.assertIn("partition table", out)
+
+    def test_layout(self):
+        expect = {
+            "sd": ("boot0_sdcard.bin", 256, 24576),
+            "emmc": ("boot0_sdcard.bin", 256, 24576),
+            "ufs": ("boot0_ufs.bin", 2064, 24576),
+            "spinor": ("boot0_spinor.bin", 0, 512),
+        }
+        for name, (boot0, b_sector, p_sector) in expect.items():
+            status, out, _ = run_cli(sunxi_media, "layout", "--media", name)
+            self.assertEqual(status, 0)
+            lines = [l for l in out.splitlines() if l.startswith("dd ")]
+            self.assertEqual(len(lines), 2)
+            self.assertIn(f"if={boot0} of=$DEV bs=512 seek={b_sector} ",
+                          lines[0])
+            self.assertIn(f"if=boot_package.fex of=$DEV bs=512 "
+                          f"seek={p_sector} ", lines[1])
+            conv = "conv=notrunc" if name == "spinor" else \
+                "conv=notrunc,fsync"
+            self.assertTrue(all(l.endswith(conv) for l in lines), name)
+            _, porcelain, _ = run_cli(sunxi_media, "layout", "--media", name,
+                                      "--porcelain")
+            self.assertEqual(porcelain.split(),
+                             [boot0, str(b_sector), "boot_package.fex",
+                              str(p_sector)])
+
+    def test_layout_custom_paths_are_quoted(self):
+        _, out, _ = run_cli(sunxi_media, "layout", "--media", "sd",
+                            "--device", "/dev/sd x", "--boot0", "my boot0",
+                            "--package", "p.fex")
+        self.assertIn("if='my boot0' of='/dev/sd x' bs=512 seek=256", out)
+
+    def test_check(self):
+        args = ("check", "--media", "ufs", "--boot0", self.boot0,
+                "--package")
+        self.assertEqual(run_cli(sunxi_media, *args, self.package)[0], 0)
+        status, _, err = run_cli(sunxi_media, *args, self.boot0)
+        self.assertEqual(status, 1)
+        self.assertIn("invalid boot_package", err)
+
+    def test_script_runs_isolated(self):
+        proc = subprocess.run(
+            [sys.executable, "-I", os.path.join(TOOLS_DIR, "sunxi_media.py"),
+             "layout", "--media", "sd"], capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
+
+@unittest.skipUnless(shutil.which("bash") and shutil.which("dd"),
+                     "bash/dd not available")
+class FlashScriptTests(unittest.TestCase):
+    """Run flash.sh against a regular file standing in for a block device."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.out = os.path.join(self.tmp.name, "out")
+        os.mkdir(self.out)
+        self.boot0 = synthetic_boot0()
+        self.package, _ = synthetic_package()
+        for name in ("boot0_sdcard.bin", "boot0_ufs.bin", "boot0_spinor.bin"):
+            with open(os.path.join(self.out, name), "wb") as f:
+                f.write(self.boot0)
+        with open(os.path.join(self.out, "boot_package.fex"), "wb") as f:
+            f.write(self.package)
+        self.dev = os.path.join(self.tmp.name, "disk.img")
+        self.canary = bytes(range(256)) * 2
+        with open(self.dev, "wb") as f:
+            f.truncate(DISK_SIZE)
+            f.seek(0)
+            f.write(self.canary)  # stands in for the partition table
+
+    def flash(self, *args, **kw):
+        return subprocess.run(["bash", FLASH_SH, *args], capture_output=True,
+                              text=True, **kw)
+
+    def test_writes_boot0_and_package_only(self):
+        for name, boot0_sector in (("sd", 256), ("emmc", 256), ("ufs", 2064)):
+            with open(self.dev, "r+b") as f:
+                f.seek(0)
+                f.write(self.canary)
+                f.seek(256 * 512)
+                f.write(bytes(DISK_SIZE - 256 * 512))
+            proc = self.flash("-y", name, self.dev, self.out)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            with open(self.dev, "rb") as f:
+                data = f.read()
+            self.assertEqual(len(data), DISK_SIZE, "must not truncate")
+            self.assertEqual(data[:512], self.canary)
+            b0 = boot0_sector * 512
+            self.assertEqual(data[b0:b0 + len(self.boot0)], self.boot0)
+            p0 = 24576 * 512
+            self.assertEqual(data[p0:p0 + len(self.package)], self.package)
+            self.assertFalse(any(data[p0 + len(self.package):]))
+
+    def test_abort_without_confirmation(self):
+        with open(self.dev, "rb") as f:
+            before = f.read()
+        proc = self.flash("sd", self.dev, self.out, input="n\n")
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("aborted", proc.stderr)
+        with open(self.dev, "rb") as f:
+            self.assertEqual(f.read(), before)
+
+    def test_confirmation_accepts_yes(self):
+        proc = self.flash("sd", self.dev, self.out, input="y\n")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def test_refuses_bad_inputs(self):
+        os.remove(os.path.join(self.out, "boot_package.fex"))
+        proc = self.flash("-y", "sd", self.dev, self.out)
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("package not found", proc.stderr)
+
+        with open(os.path.join(self.out, "boot_package.fex"), "wb") as f:
+            f.write(b"junk")
+        proc = self.flash("-y", "sd", self.dev, self.out)
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("invalid boot_package", proc.stderr)
+
+        proc = self.flash("-y", "sd", self.dev + ".missing", self.out)
+        self.assertEqual(proc.returncode, 1)
+        self.assertNotEqual(proc.returncode, 0)
+
+        self.assertEqual(self.flash("-y", "floppy", self.dev,
+                                    self.out).returncode, 2)
+        self.assertEqual(self.flash("-y", "sd").returncode, 2)
+
+    def test_oversized_package_aborts_before_any_write(self):
+        over, _ = synthetic_package(sizes=(0x380000, 256, 256))
+        with open(os.path.join(self.out, "boot_package.fex"), "wb") as f:
+            f.write(over)
+        with open(self.dev, "r+b") as f:
+            f.seek(0xf80000)
+            f.write(b"reserved" * 65536)
+            f.seek(0)
+            before = f.read()
+        proc = self.flash("-y", "ufs", self.dev, self.out)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("disk window", proc.stderr)
+        with open(self.dev, "rb") as f:
+            self.assertEqual(f.read(), before)
+
+    def test_spinor_requires_mtd_device(self):
+        proc = self.flash("-y", "spinor", self.dev, self.out)
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("not an MTD character device", proc.stderr)
+
+
+@requires_vendor
+class VendorMediaTests(unittest.TestCase):
+    def test_vendor_images(self):
+        boot0s = {"sd": "boot0_sdcard.bin", "emmc": "boot0_sdcard.bin",
+                  "ufs": "boot0_ufs.bin", "spinor": "boot0_spinor.bin"}
+        package = helpers.vendor_bytes("boot_package.fex")
+        for name, boot0_name in boot0s.items():
+            boot0 = helpers.vendor_bytes(boot0_name)
+            lay = media.MEDIA[name]
+            img = media.build_image(name, boot0, package)
+            self.assertEqual(
+                img[lay.boot0_offset:lay.boot0_offset + len(boot0)], boot0)
+            self.assertEqual(
+                img[lay.package_offset:lay.package_offset + len(package)],
+                package)
+            if name != "spinor":
+                self.assertEqual(len(img),
+                                 toc1.align(lay.package_offset + len(package),
+                                            MIB))
+
+    def test_vendor_spinor_package_fits_default_size(self):
+        img = media.build_image("spinor", helpers.vendor_bytes(
+            "boot0_spinor.bin"), helpers.vendor_bytes("boot_package.fex"))
+        self.assertEqual(len(img), 16 * MIB)
+
+
+if __name__ == "__main__":
+    unittest.main()

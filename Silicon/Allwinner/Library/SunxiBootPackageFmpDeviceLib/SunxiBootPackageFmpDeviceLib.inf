@@ -1,0 +1,48 @@
+## @file
+#  FmpDeviceLib for the Allwinner boot package: updates the
+#  boot_package at 12 MiB of the boot medium named by the device tree raw
+#  area node, after format checks; reads it back after writing.
+#
+#  Copyright (c) 2026, edk2-sunxi contributors. All rights reserved.<BR>
+#  SPDX-License-Identifier: GPL-2.0-or-later
+##
+
+[Defines]
+  INF_VERSION    = 0x0001001B
+  BASE_NAME      = SunxiBootPackageFmpDeviceLib
+  FILE_GUID      = e19b90cb-6abb-42dc-8789-c02af29ab051
+  MODULE_TYPE    = DXE_DRIVER
+  VERSION_STRING = 1.0
+  LIBRARY_CLASS  = FmpDeviceLib|DXE_DRIVER
+
+[Sources]
+  SunxiBootPackageFmpDeviceLib.c
+
+[Packages]
+  ArmPkg/ArmPkg.dec
+  FmpDevicePkg/FmpDevicePkg.dec
+  MdeModulePkg/MdeModulePkg.dec
+  MdePkg/MdePkg.dec
+  Silicon/Allwinner/AllwinnerPkg.dec
+  Silicon/Common/CommonPkg.dec
+
+[LibraryClasses]
+  BaseLib
+  BaseMemoryLib
+  DebugLib
+  DevicePathLib
+  FdtLib
+  MemoryAllocationLib
+  OpteeSupplicantLib
+  PcdLib
+  SunxiBootInfoLib
+  UefiBootServicesTableLib
+
+[FixedPcd]
+  gArmTokenSpaceGuid.PcdFdBaseAddress
+  gArmTokenSpaceGuid.PcdFvBaseAddress
+
+[Pcd]
+  gEfiMdeModulePkgTokenSpaceGuid.PcdFirmwareRevision
+  gEfiMdeModulePkgTokenSpaceGuid.PcdFirmwareVersionString
+  gFmpDevicePkgTokenSpaceGuid.PcdFmpDeviceBuildTimeLowestSupportedVersion

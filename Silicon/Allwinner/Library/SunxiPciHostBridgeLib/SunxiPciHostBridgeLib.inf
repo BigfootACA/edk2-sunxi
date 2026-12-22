@@ -1,0 +1,36 @@
+## @file
+#  PciHostBridgeLib for the Allwinner PCIe root complexes started by
+#  SunxiPcieDxe. The depex holds PciHostBridgeDxe back until they are up.
+#
+#  Copyright (c) 2026, edk2-sunxi contributors. All rights reserved.<BR>
+#  SPDX-License-Identifier: GPL-2.0-or-later
+##
+
+[Defines]
+  INF_VERSION                    = 1.30
+  BASE_NAME                      = SunxiPciHostBridgeLib
+  FILE_GUID                      = 5a1f9c36-2e47-4b8d-a0c3-7e6d91f42b15
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  LIBRARY_CLASS                  = PciHostBridgeLib|DXE_DRIVER
+
+[Sources]
+  SunxiPciHostBridgeLib.c
+
+[Packages]
+  MdeModulePkg/MdeModulePkg.dec
+  MdePkg/MdePkg.dec
+  Silicon/Allwinner/AllwinnerPkg.dec
+
+[LibraryClasses]
+  BaseLib
+  DebugLib
+  DevicePathLib
+  MemoryAllocationLib
+  UefiBootServicesTableLib
+
+[Protocols]
+  gSunxiPcieHostProtocolGuid      ## CONSUMES
+
+[Depex]
+  gSunxiPcieHostProtocolGuid

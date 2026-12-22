@@ -1,0 +1,40 @@
+## @file
+#  "regulator-fixed" device tree nodes as regulator providers.
+#
+#  Copyright (c) 2026, edk2-sunxi contributors. All rights reserved.<BR>
+#  SPDX-License-Identifier: GPL-2.0-or-later
+##
+
+[Defines]
+  INF_VERSION                    = 1.30
+  BASE_NAME                      = FixedRegulatorDxe
+  FILE_GUID                      = 1cd15b5f-711f-49b8-9ea6-00e9ca143a83
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = FixedRegulatorDxeEntryPoint
+
+[Sources]
+  FixedRegulatorDxe.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  Silicon/Common/CommonPkg.dec
+
+[LibraryClasses]
+  BaseLib
+  DebugLib
+  FdtDeviceLib
+  FdtHelperLib
+  FdtLib
+  MemoryAllocationLib
+  TimerLib
+  UefiBootServicesTableLib
+  UefiLib
+  UefiDriverEntryPoint
+
+[Protocols]
+  gFdtGpioProtocolGuid            ## SOMETIMES_CONSUMES
+  gFdtRegulatorProtocolGuid       ## PRODUCES
+
+[Depex]
+  TRUE

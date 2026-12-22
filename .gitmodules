@@ -1,0 +1,15 @@
+[submodule "edk2"]
+	path = edk2
+	url = https://github.com/tianocore/edk2.git
+[submodule "optee_os"]
+	path = optee_os
+	url = https://github.com/OP-TEE/optee_os.git
+[submodule "optee_ftpm"]
+	path = optee_ftpm
+	url = https://github.com/OP-TEE/optee_ftpm.git
+[submodule "ms-tpm-20-ref"]
+	path = ms-tpm-20-ref
+	url = https://github.com/microsoft/ms-tpm-20-ref.git
+[submodule "optee_client"]
+	path = optee_client
+	url = https://github.com/OP-TEE/optee_client.git

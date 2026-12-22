@@ -1,0 +1,17 @@
+## @file
+#  Exposes the imported vendor device tree sources and dt-bindings headers
+#  as include paths for the DTCPP pass of board device tree modules.
+#
+#  Copyright (c) 2026, edk2-sunxi contributors. All rights reserved.<BR>
+#  SPDX-License-Identifier: BSD-2-Clause-Patent
+##
+
+[Defines]
+  DEC_SPECIFICATION              = 0x0001001B
+  PACKAGE_NAME                   = VendorDeviceTree
+  PACKAGE_GUID                   = b479e4cf-dd5b-4d9f-b721-baac84b1e637
+  PACKAGE_VERSION                = 0.1
+
+[Includes]
+  include
+  sun60iw2p1

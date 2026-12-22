@@ -1,0 +1,47 @@
+## @file
+#  UEFI REE FS supplicant for the OP-TEE fTPM NV: mounts the raw
+#  area, opens the fTPM TA session, flushes at ReadyToBoot and closes the
+#  session at ExitBootServices. Uses the portable OpteeRawFs sources.
+#
+#  Copyright (c) 2026, edk2-sunxi contributors. All rights reserved.<BR>
+#  SPDX-License-Identifier: GPL-2.0-or-later
+##
+
+[Defines]
+  INF_VERSION    = 0x0001001B
+  BASE_NAME      = OpteeSupplicantLib
+  FILE_GUID      = 75d883fd-b4c8-4902-bdef-ef342c8e9190
+  MODULE_TYPE    = DXE_DRIVER
+  VERSION_STRING = 1.0
+  LIBRARY_CLASS  = OpteeSupplicantLib|DXE_DRIVER DXE_RUNTIME_DRIVER UEFI_DRIVER UEFI_APPLICATION
+
+[Sources]
+  OpteeSupplicantLib.c
+  OpteeSuppDt.c
+  OpteeSupplicantLibInternal.h
+
+[Packages]
+  MdePkg/MdePkg.dec
+  Silicon/Common/CommonPkg.dec
+
+[LibraryClasses]
+  ArmSmcLib
+  BaseLib
+  BaseMemoryLib
+  DebugLib
+  DevicePathLib
+  FdtHelperLib
+  FdtLib
+  MemoryAllocationLib
+  OpteeRawFsLib
+  UefiBootServicesTableLib
+
+[Guids]
+  gEfiEventReadyToBootGuid
+  gEfiEventExitBootServicesGuid
+
+[Protocols]
+  gEfiBlockIoProtocolGuid
+  gEfiDevicePathProtocolGuid
+  gOpteeRawFsAreaProtocolGuid
+  gOpteeSupplicantProtocolGuid

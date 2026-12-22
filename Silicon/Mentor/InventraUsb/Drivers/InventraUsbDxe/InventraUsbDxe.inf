@@ -1,0 +1,47 @@
+## @file
+#  Mentor Graphics MUSB USB 2.0 controller, peripheral side, PIO:
+#  USB_DEVICE_PROTOCOL (Android Fastboot) on the platform's USB device
+#  port, EFI_USBFN_IO_PROTOCOL on every controller (one owner at a time).
+#
+#  Copyright (c) 2026, edk2-sunxi contributors. All rights reserved.<BR>
+#  SPDX-License-Identifier: GPL-2.0-or-later
+##
+
+[Defines]
+  INF_VERSION                    = 1.30
+  BASE_NAME                      = InventraUsbDxe
+  FILE_GUID                      = ee23e4fc-23bf-4dce-8f5e-214b77230936
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = InventraUsbDxeEntryPoint
+
+[Sources]
+  InventraUsbDxe.h
+  InventraUsbDxe.c
+  InventraUsbFn.c
+
+[Packages]
+  EmbeddedPkg/EmbeddedPkg.dec
+  MdePkg/MdePkg.dec
+  Silicon/Mentor/InventraUsb/InventraUsb.dec
+
+[LibraryClasses]
+  BaseLib
+  BaseMemoryLib
+  CacheMaintenanceLib
+  DebugLib
+  IoLib
+  MemoryAllocationLib
+  TimerLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+  UefiLib
+
+[Protocols]
+  gInventraUsbDeviceProtocolGuid            ## CONSUMES
+  gUsbDeviceProtocolGuid                    ## SOMETIMES_PRODUCES
+  gEfiUsbFunctionIoProtocolGuid             ## PRODUCES
+  gEfiDevicePathProtocolGuid                ## PRODUCES
+
+[Depex]
+  TRUE

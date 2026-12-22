@@ -1,0 +1,33 @@
+/** @file
+  "USB Storage Device" forms. Their questions depend on the controllers
+  and media present: the application builds them between the labels.
+
+  Copyright (c) 2026, edk2-sunxi contributors. All rights reserved.<BR>
+  SPDX-License-Identifier: BSD-2-Clause-Patent
+**/
+
+#include <Uefi/UefiMultiPhase.h>
+#include "UsbStorageDeviceAppHii.h"
+
+formset
+  guid      = USB_STORAGE_APP_FORMSET_GUID,
+  title     = STRING_TOKEN (STR_FORMSET_TITLE),
+  help      = STRING_TOKEN (STR_FORMSET_HELP),
+
+  form formid = FORM_MAIN,
+    title = STRING_TOKEN (STR_FORMSET_TITLE);
+
+    subtitle text = STRING_TOKEN (STR_MAIN_SUBTITLE);
+    subtitle text = STRING_TOKEN (STR_EMPTY);
+
+    label LABEL_MAIN_START;
+    label LABEL_MAIN_END;
+  endform;
+
+  form formid = FORM_SERVE,
+    title = STRING_TOKEN (STR_SERVE_TITLE);
+
+    label LABEL_SERVE_START;
+    label LABEL_SERVE_END;
+  endform;
+endformset;

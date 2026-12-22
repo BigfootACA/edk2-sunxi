@@ -1,0 +1,55 @@
+diff --git a/MdeModulePkg/Bus/Pci/NonDiscoverablePciDeviceDxe/NonDiscoverablePciDeviceDxe.inf b/MdeModulePkg/Bus/Pci/NonDiscoverablePciDeviceDxe/NonDiscoverablePciDeviceDxe.inf
+index a2850706ef..6b4fe4c10b 100644
+--- a/MdeModulePkg/Bus/Pci/NonDiscoverablePciDeviceDxe/NonDiscoverablePciDeviceDxe.inf
++++ b/MdeModulePkg/Bus/Pci/NonDiscoverablePciDeviceDxe/NonDiscoverablePciDeviceDxe.inf
+@@ -26,6 +26,7 @@
+   MdeModulePkg/MdeModulePkg.dec
+ 
+ [LibraryClasses]
++  BaseLib
+   BaseMemoryLib
+   DebugLib
+   DxeServicesTableLib
+diff --git a/MdeModulePkg/Bus/Pci/NonDiscoverablePciDeviceDxe/NonDiscoverablePciDeviceIo.c b/MdeModulePkg/Bus/Pci/NonDiscoverablePciDeviceDxe/NonDiscoverablePciDeviceIo.c
+index 4daf51761b..db364ea77c 100644
+--- a/MdeModulePkg/Bus/Pci/NonDiscoverablePciDeviceDxe/NonDiscoverablePciDeviceIo.c
++++ b/MdeModulePkg/Bus/Pci/NonDiscoverablePciDeviceDxe/NonDiscoverablePciDeviceIo.c
+@@ -9,6 +9,7 @@
+ 
+ #include "NonDiscoverablePciDeviceIo.h"
+ 
++#include <Library/BaseLib.h>
+ #include <Library/DxeServicesTableLib.h>
+ 
+ #include <IndustryStandard/Acpi.h>
+@@ -216,6 +217,13 @@ PciIoMemRW (
+   volatile CONST UINT16  *Src16;
+   volatile CONST UINT32  *Src32;
+ 
++  //
++  // Order prior Normal Non-Cacheable DMA descriptor stores before an MMIO
++  // register write (e.g. UFS UTRLDBR doorbell), and prevent subsequent reads
++  // from speculating past an MMIO status read.
++  //
++  MemoryFence ();
++
+   //
+   // Loop for each iteration and move the data
+   //
+@@ -248,6 +256,8 @@ PciIoMemRW (
+       return EFI_INVALID_PARAMETER;
+   }
+ 
++  MemoryFence ();
++
+   return EFI_SUCCESS;
+ }
+ 
+@@ -1472,6 +1482,7 @@ PciIoFlush (
+   IN EFI_PCI_IO_PROTOCOL  *This
+   )
+ {
++  MemoryFence ();
+   return EFI_SUCCESS;
+ }
+ 

@@ -1,0 +1,40 @@
+## @file
+#  PciSegmentLib for the Allwinner (DesignWare) PCIe root complexes started
+#  by SunxiPcieDxe: DBI for the root port, iATU config window beyond it.
+#  The PciSegment API layer is MdePkg BasePciSegmentLibPci's, over
+#  SunxiPcieCfgRead / SunxiPcieCfgWrite.
+#
+#  Copyright (c) 2016 - 2017, Intel Corporation. All rights reserved.<BR>
+#  Copyright (c) 2026, edk2-sunxi contributors. All rights reserved.<BR>
+#  SPDX-License-Identifier: BSD-2-Clause-Patent
+##
+
+[Defines]
+  INF_VERSION                    = 1.30
+  BASE_NAME                      = SunxiPciSegmentLib
+  FILE_GUID                      = 9d3b7e21-4f6a-4c58-b1e9-2a07c5d8f364
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  LIBRARY_CLASS                  = PciSegmentLib|DXE_DRIVER
+  CONSTRUCTOR                    = SunxiPciSegmentLibConstructor
+
+[Sources]
+  PciSegmentLib.c
+  SunxiPcieConfig.c
+  SunxiPciSegmentLibInternal.h
+
+[Packages]
+  MdePkg/MdePkg.dec
+  Silicon/Allwinner/AllwinnerPkg.dec
+
+[LibraryClasses]
+  BaseLib
+  DebugLib
+  IoLib
+  UefiBootServicesTableLib
+
+[Protocols]
+  gSunxiPcieHostProtocolGuid      ## CONSUMES
+
+[Depex]
+  gSunxiPcieHostProtocolGuid

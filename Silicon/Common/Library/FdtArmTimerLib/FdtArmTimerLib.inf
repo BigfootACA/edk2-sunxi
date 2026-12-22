@@ -1,0 +1,35 @@
+## @file
+#  NULL library: generic timer interrupts from the device tree.
+#
+#  Copyright (c) 2026, edk2-sunxi contributors. All rights reserved.<BR>
+#  SPDX-License-Identifier: GPL-2.0-or-later
+##
+
+[Defines]
+  INF_VERSION                    = 1.30
+  BASE_NAME                      = FdtArmTimerLib
+  FILE_GUID                      = 432c13c3-3da4-4583-a154-a84e6dd0415d
+  MODULE_TYPE                    = BASE
+  VERSION_STRING                 = 1.0
+  LIBRARY_CLASS                  = NULL|DXE_DRIVER
+  CONSTRUCTOR                    = FdtArmTimerLibConstructor
+
+[Sources]
+  FdtArmTimerLib.c
+
+[Packages]
+  ArmPkg/ArmPkg.dec
+  MdePkg/MdePkg.dec
+  Silicon/Common/CommonPkg.dec
+
+[LibraryClasses]
+  DebugLib
+  FdtHelperLib
+  PcdLib
+
+[Pcd]
+  gArmTokenSpaceGuid.PcdArmArchTimerSecIntrNum       ## PRODUCES
+  gArmTokenSpaceGuid.PcdArmArchTimerIntrNum          ## PRODUCES
+  gArmTokenSpaceGuid.PcdArmArchTimerVirtIntrNum      ## PRODUCES
+  gArmTokenSpaceGuid.PcdArmArchTimerHypIntrNum       ## PRODUCES
+  gArmTokenSpaceGuid.PcdArmArchTimerHypVirtIntrNum   ## PRODUCES

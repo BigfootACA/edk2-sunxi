@@ -1,0 +1,39 @@
+## @file
+#  Allwinner UART variant hook for BaseSerialPortLib16550: base address and
+#  clock from the firmware device tree console node.
+#
+#  Copyright (c) 2026, edk2-sunxi contributors. All rights reserved.<BR>
+#  SPDX-License-Identifier: GPL-2.0-or-later
+##
+
+[Defines]
+  INF_VERSION                    = 1.30
+  BASE_NAME                      = SunxiSerialPortHookLib
+  FILE_GUID                      = 979834d9-498f-4b2b-b84c-8479b8eec9a7
+  MODULE_TYPE                    = BASE
+  VERSION_STRING                 = 1.0
+  LIBRARY_CLASS                  = PlatformHookLib
+
+[Sources]
+  SunxiSerialPortHookLib.c
+
+[Packages]
+  MdeModulePkg/MdeModulePkg.dec
+  MdePkg/MdePkg.dec
+  Silicon/Allwinner/AllwinnerPkg.dec
+  Silicon/Common/CommonPkg.dec
+
+[LibraryClasses]
+  BaseLib
+  DebugLib
+  FdtHelperLib
+  FdtLib
+  PcdLib
+  SunxiBootInfoLib
+
+[Pcd]
+  gEfiMdeModulePkgTokenSpaceGuid.PcdSerialRegisterBase   ## PRODUCES
+  gEfiMdeModulePkgTokenSpaceGuid.PcdSerialClockRate      ## SOMETIMES_PRODUCES
+
+[FixedPcd]
+  gEfiMdeModulePkgTokenSpaceGuid.PcdSerialRegisterStride

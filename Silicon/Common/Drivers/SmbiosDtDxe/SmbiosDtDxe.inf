@@ -1,0 +1,56 @@
+## @file
+#  SMBIOS from the device tree: generated structures, refined by the board
+#  tree's /smbios node (AuxiliaryOS smbios-machine table binding).
+#
+#  Copyright (c) 2026, edk2-sunxi contributors. All rights reserved.<BR>
+#  SPDX-License-Identifier: GPL-2.0-or-later
+##
+
+[Defines]
+  INF_VERSION                    = 1.30
+  BASE_NAME                      = SmbiosDtDxe
+  FILE_GUID                      = 3d9b6e18-7a24-4c51-b0f3-8e62a1d4c907
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = SmbiosDtDxeInitialize
+
+[Sources]
+  SmbiosDt.h
+  SmbiosDtBuild.c
+  SmbiosDtDxe.c
+  SmbiosDtFields.h
+  SmbiosDtGenerate.c
+
+[Packages]
+  ArmPkg/ArmPkg.dec
+  MdeModulePkg/MdeModulePkg.dec
+  MdePkg/MdePkg.dec
+  Silicon/Common/CommonPkg.dec
+
+[LibraryClasses]
+  ArmLib
+  BaseLib
+  BaseMemoryLib
+  DebugLib
+  FdtHelperLib
+  FdtLib
+  MemoryAllocationLib
+  PcdLib
+  PrintLib
+  SmbiosPlatformLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+
+[Protocols]
+  gEfiSmbiosProtocolGuid                        ## CONSUMES
+
+[Pcd]
+  gEfiMdeModulePkgTokenSpaceGuid.PcdFirmwareVendor
+  gEfiMdeModulePkgTokenSpaceGuid.PcdFirmwareVersionString
+  gEfiMdeModulePkgTokenSpaceGuid.PcdFirmwareReleaseDateString
+
+[FixedPcd]
+  gArmTokenSpaceGuid.PcdFdSize
+
+[Depex]
+  gEfiSmbiosProtocolGuid

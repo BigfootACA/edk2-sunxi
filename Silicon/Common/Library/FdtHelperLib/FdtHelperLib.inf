@@ -1,0 +1,31 @@
+## @file
+#  Vendor-neutral device tree helpers (reg/ranges translation, compatible
+#  matching, stdout-path, memory and GIC interrupt decoding).
+#
+#  Copyright (c) 2026, edk2-sunxi contributors. All rights reserved.<BR>
+#  SPDX-License-Identifier: GPL-2.0-or-later
+##
+
+[Defines]
+  INF_VERSION                    = 1.30
+  BASE_NAME                      = FdtHelperLib
+  FILE_GUID                      = 84a5d158-0a9c-44e1-9148-fab8f9ce1e68
+  MODULE_TYPE                    = BASE
+  VERSION_STRING                 = 1.0
+  LIBRARY_CLASS                  = FdtHelperLib
+
+[Sources]
+  FdtHelperLib.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  Silicon/Common/CommonPkg.dec
+
+[LibraryClasses]
+  BaseLib
+  DebugLib
+  FdtLib
+  HobLib
+
+[Guids]
+  gFdtHobGuid

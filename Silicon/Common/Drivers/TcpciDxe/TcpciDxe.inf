@@ -1,0 +1,46 @@
+## @file
+#  TCPCI USB Type-C port controllers on FDT I2C buses: DRP role detection,
+#  VBUS sourcing, TYPEC_PORT_PROTOCOL for the USB controller.
+#
+#  Copyright (c) 2026, edk2-sunxi contributors. All rights reserved.<BR>
+#  SPDX-License-Identifier: GPL-2.0-or-later
+##
+
+[Defines]
+  INF_VERSION                    = 1.30
+  BASE_NAME                      = TcpciDxe
+  FILE_GUID                      = 60941609-03a5-4564-9597-9f852fe24ae1
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = TcpciDxeEntryPoint
+
+[Sources]
+  TcpciDxe.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  Silicon/Common/CommonPkg.dec
+
+[LibraryClasses]
+  BaseLib
+  BaseMemoryLib
+  DebugLib
+  FdtDeviceLib
+  FdtHelperLib
+  FdtLib
+  MemoryAllocationLib
+  TimerLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+  UefiLib
+
+[Protocols]
+  gFdtI2cBusProtocolGuid          ## CONSUMES
+  gFdtRegulatorProtocolGuid       ## SOMETIMES_CONSUMES
+  gTypeCPortProtocolGuid          ## PRODUCES
+
+[Guids]
+  gEfiEventExitBootServicesGuid   ## CONSUMES   ## Event
+
+[Depex]
+  TRUE

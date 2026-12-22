@@ -1,0 +1,42 @@
+## @file
+#  UefiDriverEntryPoint for the storage stack only, with a smaller depex.
+#
+#  The MdePkg instance gives every UEFI driver a depex on all architectural
+#  protocols, the variable ones included. OpteeStmmDxe needs the raw-area
+#  block device before StMM can provide the variable services, so
+#  the UFS / SD drivers link this instance instead: the same entry point
+#  code (the MdePkg source, not a copy), waiting only for the CPU, timer and
+#  metronome protocols they use. Library depexes are ANDed, so an extra NULL
+#  library could not lift the MdePkg one.
+#
+#  Copyright (c) 2026, edk2-sunxi contributors. All rights reserved.<BR>
+#  SPDX-License-Identifier: GPL-2.0-or-later
+##
+
+[Defines]
+  INF_VERSION    = 0x0001001B
+  BASE_NAME      = EarlyUefiDriverEntryPoint
+  FILE_GUID      = 5e0b7d24-91c3-4f6a-a8d2-3c61f04b9e75
+  MODULE_TYPE    = UEFI_DRIVER
+  VERSION_STRING = 1.0
+  LIBRARY_CLASS  = UefiDriverEntryPoint|UEFI_DRIVER
+
+[Sources]
+  ../../../../edk2/MdePkg/Library/UefiDriverEntryPoint/DriverEntryPoint.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+
+[LibraryClasses]
+  UefiBootServicesTableLib
+  DebugLib
+  BaseLib
+  StackCheckLib
+
+[Protocols]
+  gEfiLoadedImageProtocolGuid                   ## SOMETIMES_CONSUMES
+
+[Depex.common.UEFI_DRIVER]
+  gEfiCpuArchProtocolGuid AND
+  gEfiTimerArchProtocolGuid AND
+  gEfiMetronomeArchProtocolGuid

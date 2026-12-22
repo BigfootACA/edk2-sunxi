@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+/* Board-independent UEFI additions, included by every board *-uefi.dts. */
+
+/ {
+	chosen {
+		/* The vendor trees name no console. */
+		stdout-path = "serial0:115200n8";
+	};
+};

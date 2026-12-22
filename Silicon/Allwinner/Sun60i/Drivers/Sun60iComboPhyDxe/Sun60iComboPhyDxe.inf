@@ -1,0 +1,41 @@
+## @file
+#  Allwinner sun60i SerDes sub-system (Cadence combo PHYs) as a device tree
+#  PHY provider: combo PHY0 USB 3.1.
+#
+#  Copyright (c) 2026, edk2-sunxi contributors. All rights reserved.<BR>
+#  SPDX-License-Identifier: GPL-2.0-or-later
+##
+
+[Defines]
+  INF_VERSION                    = 1.30
+  BASE_NAME                      = Sun60iComboPhyDxe
+  FILE_GUID                      = 8d313e70-6289-44f3-b099-0bb9b2a59b20
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = Sun60iComboPhyDxeEntryPoint
+
+[Sources]
+  Sun60iComboPhyDxe.c
+  Combo0UsbDp.h
+
+[Packages]
+  MdePkg/MdePkg.dec
+  Silicon/Common/CommonPkg.dec
+
+[LibraryClasses]
+  BaseLib
+  DebugLib
+  FdtDeviceLib
+  FdtHelperLib
+  FdtLib
+  IoLib
+  MemoryAllocationLib
+  TimerLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+
+[Protocols]
+  gFdtPhyProtocolGuid             ## PRODUCES
+
+[Depex]
+  TRUE

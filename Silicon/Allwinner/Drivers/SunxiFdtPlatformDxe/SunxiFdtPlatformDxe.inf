@@ -1,0 +1,38 @@
+## @file
+#  Selects device tree as the OS hardware description and cleans up the
+#  vendor /chosen node.
+#
+#  Copyright (c) 2026, edk2-sunxi contributors. All rights reserved.<BR>
+#  SPDX-License-Identifier: GPL-2.0-or-later
+##
+
+[Defines]
+  INF_VERSION                    = 1.30
+  BASE_NAME                      = SunxiFdtPlatformDxe
+  FILE_GUID                      = cd5f9ed8-f839-4af9-8a7e-e14da3353066
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = SunxiFdtPlatformDxeEntryPoint
+
+[Sources]
+  SunxiFdtPlatformDxe.c
+
+[Packages]
+  EmbeddedPkg/EmbeddedPkg.dec
+  MdePkg/MdePkg.dec
+  Silicon/Allwinner/AllwinnerPkg.dec
+  Silicon/Common/CommonPkg.dec
+
+[LibraryClasses]
+  DebugLib
+  FdtHelperLib
+  FdtLib
+  SunxiBootInfoLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+
+[Guids]
+  gEdkiiPlatformHasDeviceTreeGuid   ## PRODUCES ## PROTOCOL
+
+[Depex]
+  TRUE

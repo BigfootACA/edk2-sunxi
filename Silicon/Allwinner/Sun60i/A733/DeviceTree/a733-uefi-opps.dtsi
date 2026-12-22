@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+/* A733 UEFI clock-only operating points. The fixed-rate engines carry
+ * just the existing BSP rate. edk2,clock-parent = <CCU mux parent-Hz>.
+ * No operating point here requests a voltage change. */
+/ {
+	uefi_g2d_opps: opp-table-g2d {
+		compatible = "operating-points-v2";
+		opp-150000000 {
+			opp-hz = /bits/ 64 <150000000>;
+			edk2,clock-parent = <0 300000000>;
+		};
+		opp-300000000 {
+			opp-hz = /bits/ 64 <300000000>;
+			edk2,clock-parent = <0 300000000>;
+		};
+		opp-400000000 {
+			opp-hz = /bits/ 64 <400000000>;
+			edk2,clock-parent = <1 400000000>;
+		};
+	};
+
+	uefi_di_opps: opp-table-di {
+		compatible = "operating-points-v2";
+		opp-300000000 {
+			opp-hz = /bits/ 64 <300000000>;
+			edk2,clock-parent = <0 600000000>;
+		};
+	};
+
+	uefi_ce_opps: opp-table-ce {
+		compatible = "operating-points-v2";
+		opp-400000000 {
+			opp-hz = /bits/ 64 <400000000>;
+			edk2,clock-parent = <1 400000000>;
+		};
+	};
+
+	uefi_de_opps: opp-table-de {
+		compatible = "operating-points-v2";
+		opp-600000000 {
+			opp-hz = /bits/ 64 <600000000>;
+		};
+	};
+
+	/* VE_DEC and VE_ENC0 each select PERI0 via mux 3. Both are limited
+	 * by the vendor VF table referenced by their operating-points-v2. */
+	uefi_ve2_dividers: opp-table-ve2-dividers {
+		compatible = "operating-points-v2";
+		ve_boot: opp-200000000 {
+			opp-hz = /bits/ 64 <200000000>;
+			edk2,clock-parent = <3 600000000>;
+		};
+		opp-300000000 {
+			opp-hz = /bits/ 64 <300000000>;
+			edk2,clock-parent = <3 600000000>;
+		};
+		opp-600000000 {
+			opp-hz = /bits/ 64 <600000000>;
+			edk2,clock-parent = <3 600000000>;
+		};
+	};
+};
+
+&g2d { operating-points-v2 = <&uefi_g2d_opps>; };
+&di { operating-points-v2 = <&uefi_di_opps>; };
+&cryptoengine { operating-points-v2 = <&uefi_ce_opps>; };
+&de { operating-points-v2 = <&uefi_de_opps>; };
+&ve {
+	edk2,boot-opp = <&ve_boot>;
+	edk2,divider-opps = <&uefi_ve2_dividers>;
+};
+&ve2 {
+	edk2,boot-opp = <&ve_boot>;
+	edk2,divider-opps = <&uefi_ve2_dividers>;
+};
+
+/* Read-only PERI sources for the NPU divider, in CCU mux order 1..3.
+ * Keep the vendor NPU clocks and VF-specific OPPs intact. */
+&npu_opp_table {
+	clocks = <&ccu CLK_PLL_PERI0_800M>, <&ccu CLK_PLL_PERI0_600M>, <&ccu CLK_PLL_PERI0_480M>;
+	clock-names = "peri1", "peri2", "peri3";
+};
+
+/* GPU0 mux 1..5. Firmware reads the rates from the clock provider.
+ * Use the boot-safe transition parent during the PLL handshake. */
+&gpu_opp_table {
+	clocks = <&ccu CLK_PLL_PERI0_800M>, <&ccu CLK_PLL_PERI0_600M>,
+		 <&ccu CLK_PLL_PERI0_400M>, <&ccu CLK_PLL_PERI0_300M>,
+		 <&ccu CLK_PLL_PERI0_200M>;
+	clock-names = "peri1", "peri2", "peri3", "peri4", "peri5";
+	edk2,transition-parent = <2>;
+};

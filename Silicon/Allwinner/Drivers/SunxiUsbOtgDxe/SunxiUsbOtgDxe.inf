@@ -1,0 +1,46 @@
+## @file
+#  Allwinner USB 2.0 OTG port: MUSB peripheral (MUSB_DEVICE_PROTOCOL for the
+#  Mentor core driver), EHCI 0 host, dual role switching of the shared PHY.
+#
+#  Copyright (c) 2026, edk2-sunxi contributors. All rights reserved.<BR>
+#  SPDX-License-Identifier: GPL-2.0-or-later
+##
+
+[Defines]
+  INF_VERSION                    = 1.30
+  BASE_NAME                      = SunxiUsbOtgDxe
+  FILE_GUID                      = e76eb461-a0ae-46f0-b9f5-315d987bcf5c
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = SunxiUsbOtgDxeEntryPoint
+
+[Sources]
+  SunxiUsbOtgDxe.c
+
+[Packages]
+  MdeModulePkg/MdeModulePkg.dec
+  MdePkg/MdePkg.dec
+  Silicon/Common/CommonPkg.dec
+  Silicon/Mentor/InventraUsb/InventraUsb.dec
+
+[LibraryClasses]
+  BaseLib
+  DebugLib
+  FdtDeviceLib
+  FdtHelperLib
+  FdtLib
+  IoLib
+  MemoryAllocationLib
+  NonDiscoverableDeviceRegistrationLib
+  TimerLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+  UefiLib
+
+[Protocols]
+  gInventraUsbDeviceProtocolGuid            ## PRODUCES
+  gEdkiiNonDiscoverableDeviceProtocolGuid   ## SOMETIMES_PRODUCES
+  gEfiDevicePathProtocolGuid                ## SOMETIMES_CONSUMES
+
+[Depex]
+  TRUE

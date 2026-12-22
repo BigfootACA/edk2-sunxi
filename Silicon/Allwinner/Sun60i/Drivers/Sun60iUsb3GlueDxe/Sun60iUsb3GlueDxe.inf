@@ -1,0 +1,41 @@
+## @file
+#  Allwinner sun60i DWC3 glue: DT resources, PHYs, quirks, Type-C role
+#  source; installs DW_USB3_DEVICE_PROTOCOL for DwUsb3Dxe.
+#
+#  Copyright (c) 2026, edk2-sunxi contributors. All rights reserved.<BR>
+#  SPDX-License-Identifier: GPL-2.0-or-later
+##
+
+[Defines]
+  INF_VERSION                    = 1.30
+  BASE_NAME                      = Sun60iUsb3GlueDxe
+  FILE_GUID                      = 8d108e61-6c88-4880-82ee-3d13b1809b67
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = Sun60iUsb3GlueDxeEntryPoint
+
+[Sources]
+  Sun60iUsb3GlueDxe.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  Silicon/Common/CommonPkg.dec
+  Silicon/Synopsys/DesignWare/DesignWare.dec
+
+[LibraryClasses]
+  BaseLib
+  DebugLib
+  FdtDeviceLib
+  FdtHelperLib
+  FdtLib
+  IoLib
+  MemoryAllocationLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+
+[Protocols]
+  gDwUsb3DeviceProtocolGuid       ## PRODUCES
+  gTypeCPortProtocolGuid          ## SOMETIMES_CONSUMES
+
+[Depex]
+  TRUE

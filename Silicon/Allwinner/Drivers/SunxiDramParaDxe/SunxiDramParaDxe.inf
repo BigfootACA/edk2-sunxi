@@ -1,0 +1,39 @@
+## @file
+#  Write BOOT0's DRAM parameters back to the boot medium's BOOT0 so the next
+#  boot skips the DRAM auto scan.
+#
+#  Copyright (c) 2026, edk2-sunxi contributors. All rights reserved.<BR>
+#  SPDX-License-Identifier: GPL-2.0-or-later
+##
+
+[Defines]
+  INF_VERSION                    = 1.30
+  BASE_NAME                      = SunxiDramParaDxe
+  FILE_GUID                      = 4c2f81d6-93a5-4b7e-8d10-6e5a2b9c3f47
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = SunxiDramParaDxeEntryPoint
+
+[Sources]
+  SunxiDramParaDxe.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  Silicon/Allwinner/AllwinnerPkg.dec
+
+[LibraryClasses]
+  BaseLib
+  BaseMemoryLib
+  DebugLib
+  DevicePathLib
+  MemoryAllocationLib
+  SunxiBootInfoLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+  UefiLib
+
+[Protocols]
+  gEfiBlockIoProtocolGuid                 ## CONSUMES
+
+[Depex]
+  TRUE

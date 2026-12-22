@@ -1,0 +1,38 @@
+## @file
+#  Allwinner "sunxi-plat-phy" USB 2.0 PHY (DWC3 UTMI) as a device tree PHY provider.
+#
+#  Copyright (c) 2026, edk2-sunxi contributors. All rights reserved.<BR>
+#  SPDX-License-Identifier: GPL-2.0-or-later
+##
+
+[Defines]
+  INF_VERSION                    = 1.30
+  BASE_NAME                      = SunxiUsb2PhyDxe
+  FILE_GUID                      = 66e21d1f-0c70-48d3-8a4a-d14bbb001de7
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = SunxiUsb2PhyDxeEntryPoint
+
+[Sources]
+  SunxiUsb2PhyDxe.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  Silicon/Common/CommonPkg.dec
+
+[LibraryClasses]
+  BaseLib
+  DebugLib
+  FdtDeviceLib
+  FdtHelperLib
+  FdtLib
+  IoLib
+  MemoryAllocationLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+
+[Protocols]
+  gFdtPhyProtocolGuid             ## PRODUCES
+
+[Depex]
+  TRUE

@@ -1,0 +1,45 @@
+## @file
+#  Allwinner sun60i CPU PLLs: CPU / DSU performance domains, PLL preparation
+#  and the CPU performance handoff to the ACPI generator.
+#
+#  Copyright (c) 2026, edk2-sunxi contributors. All rights reserved.<BR>
+#  SPDX-License-Identifier: GPL-2.0-or-later
+##
+
+[Defines]
+  INF_VERSION                    = 1.30
+  BASE_NAME                      = Sun60iCpuPllDxe
+  FILE_GUID                      = e3c150fc-d6ab-427a-bff7-00276dc8ffee
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = Sun60iCpuPllDxeEntryPoint
+
+[Sources]
+  Sun60iCpuPllDxe.c
+
+[Packages]
+  MdeModulePkg/MdeModulePkg.dec
+  MdePkg/MdePkg.dec
+  Silicon/Allwinner/AllwinnerPkg.dec
+  Silicon/Common/CommonPkg.dec
+
+[LibraryClasses]
+  BaseLib
+  BaseMemoryLib
+  DebugLib
+  FdtDeviceLib
+  FdtHelperLib
+  FdtLib
+  IoLib
+  PrintLib
+  TimerLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+  UefiLib
+
+[Protocols]
+  gCpuPerfHandoffProtocolGuid      ## PRODUCES
+  gFdtRegulatorProtocolGuid        ## NOTIFY
+
+[Depex]
+  TRUE

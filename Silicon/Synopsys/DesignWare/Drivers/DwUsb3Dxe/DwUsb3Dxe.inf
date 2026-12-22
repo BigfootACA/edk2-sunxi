@@ -1,0 +1,53 @@
+## @file
+#  Synopsys DesignWare USB3 DRD controller (DWC3): host role through
+#  XhciDxe, device role as USB_DEVICE_PROTOCOL (Android Fastboot) and
+#  EFI_USBFN_IO_PROTOCOL, dual-role switching on the glue's role reports.
+#
+#  Copyright (c) 2026, edk2-sunxi contributors. All rights reserved.<BR>
+#  SPDX-License-Identifier: GPL-2.0-or-later
+##
+
+[Defines]
+  INF_VERSION                    = 1.30
+  BASE_NAME                      = DwUsb3Dxe
+  FILE_GUID                      = 56c73a7e-b7e7-412b-a01f-ddd9cbd2898a
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = DwUsb3DxeEntryPoint
+
+[Sources]
+  DwUsb3Dxe.h
+  DwUsb3Dxe.c
+  DwUsb3Gadget.c
+  DwUsb3UsbFn.c
+
+[Packages]
+  EmbeddedPkg/EmbeddedPkg.dec
+  MdeModulePkg/MdeModulePkg.dec
+  MdePkg/MdePkg.dec
+  Silicon/Common/CommonPkg.dec
+  Silicon/Synopsys/DesignWare/DesignWare.dec
+
+[LibraryClasses]
+  BaseLib
+  BaseMemoryLib
+  DebugLib
+  DmaLib
+  IoLib
+  MemoryAllocationLib
+  NonDiscoverableDeviceRegistrationLib
+  TimerLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+  UefiLib
+
+[Protocols]
+  gDwUsb3DeviceProtocolGuid                 ## CONSUMES
+  gEdkiiNonDiscoverableDeviceProtocolGuid   ## SOMETIMES_PRODUCES
+  gEfiDevicePathProtocolGuid                ## SOMETIMES_PRODUCES
+  gEfiUsbFunctionIoProtocolGuid             ## SOMETIMES_PRODUCES
+  gUsbFnIoStreamsProtocolGuid               ## SOMETIMES_PRODUCES
+  gUsbDeviceProtocolGuid                    ## SOMETIMES_PRODUCES
+
+[Depex]
+  TRUE

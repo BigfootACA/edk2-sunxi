@@ -1,0 +1,21 @@
+## @file
+#  SmbiosPlatformLib without platform data.
+#
+#  Copyright (c) 2026, edk2-sunxi contributors. All rights reserved.<BR>
+#  SPDX-License-Identifier: GPL-2.0-or-later
+##
+
+[Defines]
+  INF_VERSION                    = 1.30
+  BASE_NAME                      = SmbiosPlatformLibNull
+  FILE_GUID                      = 0b7e3a95-6c21-4d8f-9a04-e5f1c2873b6d
+  MODULE_TYPE                    = BASE
+  VERSION_STRING                 = 1.0
+  LIBRARY_CLASS                  = SmbiosPlatformLib
+
+[Sources]
+  SmbiosPlatformLibNull.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  Silicon/Common/CommonPkg.dec

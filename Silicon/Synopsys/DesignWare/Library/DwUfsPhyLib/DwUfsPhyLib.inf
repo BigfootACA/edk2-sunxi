@@ -1,0 +1,27 @@
+## @file
+#  Synopsys DesignWare UFS host (UniPro + RMMI M-PHY) bring-up helpers.
+#
+#  Copyright (c) 2026, edk2-sunxi contributors. All rights reserved.<BR>
+#  SPDX-License-Identifier: GPL-2.0-or-later
+##
+
+[Defines]
+  INF_VERSION                    = 1.30
+  BASE_NAME                      = DwUfsPhyLib
+  FILE_GUID                      = 5b0c7d3e-1f28-4a6b-9e4d-8c2a7f1e3b59
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  LIBRARY_CLASS                  = DwUfsPhyLib|DXE_DRIVER UEFI_DRIVER
+
+[Sources]
+  DwUfsPhyLib.c
+
+[Packages]
+  MdeModulePkg/MdeModulePkg.dec
+  MdePkg/MdePkg.dec
+  Silicon/Synopsys/DesignWare/DesignWare.dec
+
+[LibraryClasses]
+  BaseLib
+  DebugLib
+  UefiBootServicesTableLib

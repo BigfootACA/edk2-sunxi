@@ -1,0 +1,32 @@
+diff --git a/EmbeddedPkg/Universal/MmcDxe/MmcIdentification.c b/EmbeddedPkg/Universal/MmcDxe/MmcIdentification.c
+index 57388d9f46..79efe4e212 100755
+--- a/EmbeddedPkg/Universal/MmcDxe/MmcIdentification.c
++++ b/EmbeddedPkg/Universal/MmcDxe/MmcIdentification.c
+@@ -483,7 +483,13 @@ InitializeSdMmcDevice (
+       }
+     }
+ 
+-    if (!(Buffer[3] & SD_HIGH_SPEED_SUPPORTED)) {
++    //
++    // The switch status is a 512-bit big-endian structure delivered as a
++    // plain byte stream: test it byte-wise rather than through host-endian
++    // UINT32s. Bit 401 (function group 1, function 1 = high speed supported)
++    // is bit 1 of byte 13.
++    //
++    if ((((UINT8 *)Buffer)[13] & BIT1) == 0) {
+       DEBUG ((DEBUG_INFO, "%a : High Speed not supported by Card\n", __func__));
+     } else {
+       Speed = SD_HIGH_SPEED;
+@@ -501,7 +507,11 @@ InitializeSdMmcDevice (
+           return Status;
+         }
+ 
+-        if ((Buffer[4] & SWITCH_CMD_SUCCESS_MASK) != 0x01000000) {
++        //
++        // Bits 379:376 (function group 1 selection result) are the low
++        // nibble of byte 16; 0xF would mean the switch failed.
++        //
++        if ((((UINT8 *)Buffer)[16] & 0x0F) != 0x01) {
+           DEBUG ((DEBUG_ERROR, "Problem switching SD card into high-speed mode\n"));
+           return Status;
+         }

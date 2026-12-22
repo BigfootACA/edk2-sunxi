@@ -1,0 +1,34 @@
+## @file
+#  Delete the enrolled Secure Boot keys (PK, KEK, db, dbx, dbt) and return to
+#  setup mode (UEFI Shell application, run by hand). The counterpart of
+#  EnrollFromDefaultKeysApp; relies on PlatformSecureLib reporting a physically
+#  present user (custom mode). Not in the firmware image.
+#
+#  Copyright (c) 2026, edk2-sunxi contributors. All rights reserved.<BR>
+#  SPDX-License-Identifier: GPL-2.0-or-later
+##
+
+[Defines]
+  INF_VERSION                    = 1.30
+  BASE_NAME                      = SecureBootClearApp
+  FILE_GUID                      = cc017ffa-1c45-42c4-b0cb-5bb37834c34e
+  MODULE_TYPE                    = UEFI_APPLICATION
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = SecureBootClearAppEntryPoint
+
+[Sources]
+  SecureBootClearApp.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  MdeModulePkg/MdeModulePkg.dec
+  SecurityPkg/SecurityPkg.dec
+
+[LibraryClasses]
+  SecureBootVariableLib
+  UefiApplicationEntryPoint
+  UefiLib
+  UefiRuntimeServicesTableLib
+
+[Guids]
+  gEfiGlobalVariableGuid

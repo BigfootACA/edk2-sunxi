@@ -1,0 +1,41 @@
+## @file
+#  PSCI secondary-core bring-up probe (UEFI Shell application, run by hand):
+#  PSCI version, AFFINITY_INFO of every DT CPU, and CPU_ON of a core into a
+#  stub that writes a mailbox and turns itself off. Not in the firmware image.
+#
+#  Copyright (c) 2026, edk2-sunxi contributors. All rights reserved.<BR>
+#  SPDX-License-Identifier: GPL-2.0-or-later
+##
+
+[Defines]
+  INF_VERSION                    = 1.30
+  BASE_NAME                      = PsciProbeApp
+  FILE_GUID                      = 8b1f4e27-3c90-4d6a-a5e8-71d2c0b94f16
+  MODULE_TYPE                    = UEFI_APPLICATION
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = PsciProbeAppEntryPoint
+
+[Sources]
+  PsciProbeApp.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  ArmPkg/ArmPkg.dec
+  ShellPkg/ShellPkg.dec
+  Silicon/Common/CommonPkg.dec
+
+[LibraryClasses]
+  ArmLib
+  ArmSmcLib
+  BaseLib
+  BaseMemoryLib
+  CacheMaintenanceLib
+  FdtHelperLib
+  FdtLib
+  TimerLib
+  UefiApplicationEntryPoint
+  UefiBootServicesTableLib
+  UefiLib
+
+[Protocols]
+  gEfiShellParametersProtocolGuid           ## CONSUMES

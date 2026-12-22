@@ -1,0 +1,27 @@
+## @file
+#  Arm CoreLink Power Policy Unit (PPU) helpers.
+#
+#  Copyright (c) 2026, edk2-sunxi contributors. All rights reserved.<BR>
+#  SPDX-License-Identifier: GPL-2.0-or-later
+##
+
+[Defines]
+  INF_VERSION                    = 1.30
+  BASE_NAME                      = ArmPpuLib
+  FILE_GUID                      = 33e1f719-60c0-48fe-bf7b-d86c6ece48ec
+  MODULE_TYPE                    = BASE
+  VERSION_STRING                 = 1.0
+  LIBRARY_CLASS                  = ArmPpuLib
+
+[Sources]
+  ArmPpuLib.c
+
+[Packages]
+  ArmPkg/ArmPkg.dec
+  MdePkg/MdePkg.dec
+  Silicon/Common/CommonPkg.dec
+
+[LibraryClasses]
+  ArmLib
+  IoLib
+  TimerLib

@@ -1,0 +1,26 @@
+## @file
+#  NULL library, depex only, for the RAM-backed VariableRuntimeDxe: it loads
+#  only when OpteeStmmDxe found no OP-TEE StMM (or no raw area) and installed
+#  gOpteeStmmAbsentProtocolGuid, so exactly one variable driver runs.
+#
+#  Copyright (c) 2026, edk2-sunxi contributors. All rights reserved.<BR>
+#  SPDX-License-Identifier: GPL-2.0-or-later
+##
+
+[Defines]
+  INF_VERSION    = 0x0001001B
+  BASE_NAME      = StmmAbsentDepexLib
+  FILE_GUID      = c47a9e13-6b2d-4f80-a5e1-93d0b7c6248e
+  MODULE_TYPE    = BASE
+  VERSION_STRING = 1.0
+  LIBRARY_CLASS  = NULL
+
+[Sources]
+  StmmAbsentDepexLib.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  Silicon/Common/CommonPkg.dec
+
+[Depex]
+  gOpteeStmmAbsentProtocolGuid

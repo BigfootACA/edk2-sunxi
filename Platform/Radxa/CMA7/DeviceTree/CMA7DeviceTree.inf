@@ -1,0 +1,24 @@
+## @file
+#  Firmware device tree of the Radxa CM-A7, with the SMBIOS tables
+#  (/smbios).
+#
+#  Copyright (c) 2026, edk2-sunxi contributors. All rights reserved.<BR>
+#  SPDX-License-Identifier: GPL-2.0-or-later
+##
+
+[Defines]
+  INF_VERSION                    = 1.30
+  BASE_NAME                      = CMA7DeviceTree
+  FILE_GUID                      = b10c95bc-7d79-48f3-a468-705529d6050b
+  MODULE_TYPE                    = USER_DEFINED
+  VERSION_STRING                 = 1.0
+
+[Sources]
+  radxa-cm-a7-uefi.dts
+
+[Packages]
+  MdePkg/MdePkg.dec
+  Platform/Common/PlatformCommonPkg.dec
+  devicetree/vendor/VendorDeviceTree.dec
+  Silicon/Allwinner/AllwinnerPkg.dec
+  Silicon/Common/CommonPkg.dec

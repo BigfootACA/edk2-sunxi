@@ -1,0 +1,349 @@
+diff --git a/fTPM.c b/fTPM.c
+index f9c0838..a87592d 100644
+--- a/fTPM.c
++++ b/fTPM.c
+@@ -50,6 +50,9 @@
+ // Ensure we have only one active session
+ //
+ static bool fTPMSessionActive = false;
++#ifdef FTPM_NV_DEFER_CRB
++static bool fTPMCrbSessionActive = false;
++#endif
+ 
+ //
+ // Initialization
+@@ -160,9 +163,13 @@ TEE_Result TA_CreateEntryPoint(void)
+     if (fTPMInitialized) {
+         // We may have had TA_DestroyEntryPoint called but we didn't
+         // actually get torn down. Re-NVEnable, just in case.
+-        if (_plat__NVEnable(NULL)) {
++        nvResult = _plat__NVEnable(NULL);
++        if (nvResult < 0) {
+             TEE_Panic(TEE_ERROR_BAD_STATE);
+         }
++        if (nvResult > 0) {
++            return TEE_ERROR_STORAGE_NOT_AVAILABLE;
++        }
+         return TEE_SUCCESS;
+     }
+ 
+@@ -175,8 +182,12 @@ TEE_Result TA_CreateEntryPoint(void)
+         TEE_Panic(TEE_ERROR_BAD_STATE);
+     }
+     else if (nvResult > 0) {
+-        // RPMB not available, sessions will be rejected
++        // Storage temporarily unavailable (e.g. supplicant or block I/O error).
++        // Fail TA creation cleanly instead of marking fTPMInitialized=true with
++        // fTPM_storage_available=false, so OP-TEE retries TA_CreateEntryPoint()
++        // on the next OpenSession once storage is ready.
+         fTPM_storage_available = false;
++        return TEE_ERROR_STORAGE_NOT_AVAILABLE;
+     }
+     else {
+         fTPM_storage_available = true;
+@@ -293,6 +304,26 @@ TEE_Result TA_OpenSessionEntryPoint(uint32_t    param_types,
+     UNREFERENCED_PARAMETER(params);
+     UNREFERENCED_PARAMETER(sess_ctx);
+ 
++#ifdef FTPM_NV_DEFER_CRB
++    // The CRB front end's session: commands on it never touch storage.
++    if ((param_types == TEE_PARAM_TYPES(TEE_PARAM_TYPE_VALUE_INPUT,
++                                        TEE_PARAM_TYPE_NONE,
++                                        TEE_PARAM_TYPE_NONE,
++                                        TEE_PARAM_TYPE_NONE)) &&
++        (params[0].value.a == TA_FTPM_CRB_SESSION)) {
++        if (!fTPM_storage_available) {
++            return TEE_ERROR_STORAGE_NOT_AVAILABLE;
++        }
++        if (fTPMCrbSessionActive) {
++            return TEE_ERROR_ACCESS_CONFLICT;
++        }
++        fTPMCrbSessionActive = true;
++        *sess_ctx = &fTPMCrbSessionActive;
++        return TEE_SUCCESS;
++    }
++    *sess_ctx = NULL;
++#endif
++
+     // Validate parameter types
+     if (param_types != exp_param_types) {
+         return TEE_ERROR_BAD_PARAMETERS;
+@@ -302,7 +333,7 @@ TEE_Result TA_OpenSessionEntryPoint(uint32_t    param_types,
+     if (!fTPM_storage_available) {
+         return TEE_ERROR_STORAGE_NOT_AVAILABLE;
+     }
+-    // Only one active session to the fTPM is permitted
++    // Only one active (client) session to the fTPM is permitted
+     if (fTPMSessionActive) {
+         return TEE_ERROR_ACCESS_CONFLICT;
+     }
+@@ -323,6 +354,13 @@ void TA_CloseSessionEntryPoint(void *sess_ctx)
+     // Unused parameter(s)
+     UNREFERENCED_PARAMETER(sess_ctx);
+ 
++#ifdef FTPM_NV_DEFER_CRB
++    if (sess_ctx == &fTPMCrbSessionActive) {
++        fTPMCrbSessionActive = false;
++        return;
++    }
++#endif
++
+     // Clear active session
+     if (fTPMSessionActive) {
+         fTPMSessionActive = false;
+@@ -482,8 +520,28 @@ TEE_Result TA_InvokeCommandEntryPoint(void      *sess_ctx,
+     switch (cmd_id) {
+ 
+         case TA_FTPM_SUBMIT_COMMAND: {
++#ifdef FTPM_NV_DEFER_CRB
++            TEE_Result res;
++
++            // On the CRB session NV changes stay in memory until a flush.
++            g_fTPMDeferNvWrite = (sess_ctx == &fTPMCrbSessionActive);
++            res = fTPM_Submit_Command(param_types, params);
++            g_fTPMDeferNvWrite = false;
++            return res;
++#else
+             return fTPM_Submit_Command(param_types, params);
++#endif
++        }
++
++#ifdef FTPM_NV_DEFER_CRB
++        case TA_FTPM_NV_FLUSH: {
++            if ((sess_ctx == &fTPMCrbSessionActive) ||
++                (param_types != TA_ALL_PARAM_TYPE(TEE_PARAM_TYPE_NONE))) {
++                return TEE_ERROR_BAD_PARAMETERS;
++            }
++            return _plat__NvFlush();
+         }
++#endif
+ 
+         case TA_FTPM_EMULATE_PPI: {
+             if (!IS_ENABLED(CFG_FTPM_EMULATE_PPI))
+diff --git a/include/fTPM.h b/include/fTPM.h
+index ad74f5a..8f1a009 100644
+--- a/include/fTPM.h
++++ b/include/fTPM.h
+@@ -90,6 +90,11 @@ extern int  TPM_Manufacture(bool firstTime);
+ extern bool _plat__NvNeedsManufacture(void);
+ extern void _TPM_Init(void);
+ extern void _plat__NVDisable(void);
++#ifdef FTPM_NV_DEFER_CRB
++// Set while a command from the CRB session runs: NV writes stay dirty.
++extern bool g_fTPMDeferNvWrite;
++extern TEE_Result _plat__NvFlush(void);
++#endif
+ extern void _admin__SaveChipFlags(void);
+ 
+ //
+diff --git a/include/ftpm_ta.h b/include/ftpm_ta.h
+index 1cb6be2..e235955 100644
+--- a/include/ftpm_ta.h
++++ b/include/ftpm_ta.h
+@@ -47,5 +47,17 @@
+ /* The TAFs ID implemented in this TA */
+ #define TA_FTPM_SUBMIT_COMMAND  (0)
+ #define TA_FTPM_EMULATE_PPI     (1)
++/*
++ * Write dirty NV blocks to TEE storage (FTPM_NV_DEFER_CRB). Sent by a
++ * normal-world supplicant over the OP-TEE message ABI, which can serve the
++ * storage RPCs; the CRB SMC path cannot, so commands that arrive there only
++ * mark NV dirty. Not accepted on the CRB session.
++ */
++#define TA_FTPM_NV_FLUSH        (2)
++/*
++ * The CRB front end in the OP-TEE core (plat-sunxi ftpm_crb.c) opens its
++ * session with one TEE_PARAM_TYPE_VALUE_INPUT, a = this value.
++ */
++#define TA_FTPM_CRB_SESSION     (0x43524221)  /* "CRB!" */
+ 
+ #endif /*FTPM_TA_H*/
+diff --git a/include/user_ta_header_defines.h b/include/user_ta_header_defines.h
+index 3f5586e..81c45d4 100644
+--- a/include/user_ta_header_defines.h
++++ b/include/user_ta_header_defines.h
+@@ -54,7 +54,14 @@
+ #define TA_FLAGS                (TA_FLAG_SINGLE_INSTANCE | \
+ 				 TA_FLAG_INSTANCE_KEEP_ALIVE | \
+ 				 TA_FLAG_INSTANCE_KEEP_CRASHED | \
+-				 TA_FLAG_DEVICE_ENUM_TEE_STORAGE_PRIVATE)
++				 TA_FLAG_DEVICE_ENUM_TEE_STORAGE_PRIVATE | \
++				 FTPM_TA_FLAG_MULTI_SESSION)
++/* The CRB session and a supplicant session coexist (FTPM_NV_DEFER_CRB). */
++#ifdef CFG_FTPM_NV_DEFER_CRB
++#define FTPM_TA_FLAG_MULTI_SESSION	TA_FLAG_MULTI_SESSION
++#else
++#define FTPM_TA_FLAG_MULTI_SESSION	0
++#endif
+ #define TA_STACK_SIZE           (64 * 1024)
+ #define TA_DATA_SIZE            (32 * 1024)
+ 
+diff --git a/platform/NVMem.c b/platform/NVMem.c
+index e5d81ff..6bc200d 100644
+--- a/platform/NVMem.c
++++ b/platform/NVMem.c
+@@ -49,6 +49,10 @@
+ #include <tee_internal_api.h>
+ #include <tee_internal_api_extensions.h>
+ 
++#ifdef FTPM_NV_DEFER_CRB
++extern bool g_fTPMDeferNvWrite;   /* defined below, set by fTPM.c */
++#endif
++
+ //
+ // Overall size of NV, not just the TPM's NV storage
+ //
+@@ -60,7 +64,14 @@
+ //
+ // Note that NV_CHIP_MEMORY_SIZE *MUST* be a factor of NV_BLOCK_SIZE.
+ //
++#ifdef FTPM_NV_DEFER_CRB
++/* REE FS uses 16 KiB per small object. Store 0x4200 bytes in eleven
++ * objects so both data and directory fit in the 512 KiB raw area. */
++#define NV_BLOCK_SIZE        0x600
++#else
+ #define NV_BLOCK_SIZE        0x200
++#endif
++_Static_assert(NV_CHIP_MEMORY_SIZE % NV_BLOCK_SIZE == 0, "partial NV object");
+ #define NV_BLOCK_COUNT      ((NV_CHIP_MEMORY_SIZE) / (NV_BLOCK_SIZE))
+ 
+ //
+@@ -134,6 +145,7 @@ static UINT64 s_chipRevision = 0;
+ //
+ #define NV_CHIP_REVISION_OFFSET ((NV_MEMORY_SIZE) + (TPM_STATE_SIZE))
+ 
++
+ VOID
+ _plat__NvInitFromStorage()
+ {
+@@ -149,6 +161,14 @@ _plat__NvInitFromStorage()
+ 		return;
+ 	}
+ 
++#ifdef FTPM_NV_RAM_ONLY
++	// No backing store: start from a freshly manufactured TPM on every
++	// TA load. _plat__NVEnable() treats this like a first boot.
++	s_NVChipFileNeedsManufacture = TRUE;
++	s_blockMap = 0;
++	return;
++#endif
++
+ 	//
+ 	// If the NV file is successfully read from the storage then
+ 	// initialized must be set. We are setting initialized to true
+@@ -178,6 +198,7 @@ _plat__NvInitFromStorage()
+ 			// This is a recoverable condition - fTPM.c will decide whether to
+ 			// continue or panic based on its own logic.
+ 			if (Result == TEE_ERROR_STORAGE_NOT_AVAILABLE) {
++				s_NVChipFileNeedsManufacture = FALSE;
+ #ifdef fTPMDebug
+ 				IMSG("fTPM: storage not available");
+ #endif
+@@ -283,6 +304,7 @@ _plat__NvInitFromStorage()
+ 	return;
+ 
+ Error:
++	s_NVChipFileNeedsManufacture = FALSE;
+ 	s_NVInitialized = FALSE;
+ 	for (i = 0; i < NV_BLOCK_COUNT; i++) {
+ 		if (IS_VALID(s_NVStore[i])) {
+@@ -302,6 +324,18 @@ _plat__NvWriteBack()
+ 	UINT32 objID;
+ 	TEE_Result Result;
+ 
++#ifdef FTPM_NV_RAM_ONLY
++	// NV lives in s_NV only; nothing to write back.
++	s_blockMap = 0;
++	return;
++#endif
++#ifdef FTPM_NV_DEFER_CRB
++	// CRB command: no RPC possible, keep the blocks dirty for a flush.
++	if (g_fTPMDeferNvWrite) {
++		return;
++	}
++#endif
++
+ 	// Exit if no dirty blocks.
+ 	if ((!s_blockMap) || (!s_NVInitialized)) {
+ 		return;
+@@ -356,7 +390,11 @@ Error:
+ #ifdef fTPMDebug
+ 	DMSG("NV write back failed");
+ #endif
+-	s_NVInitialized = FALSE;
++	// Keep s_NVInitialized intact on transient storage unavailable so a later
++	// flush can retry writing the remaining dirty blocks in s_blockMap.
++	if (Result != TEE_ERROR_STORAGE_NOT_AVAILABLE) {
++		s_NVInitialized = FALSE;
++	}
+ 	for (i = 0; i < NV_BLOCK_COUNT; i++) {
+ 		if (IS_VALID(s_NVStore[i])) {
+ 			TEE_CloseObject(s_NVStore[i]);
+@@ -424,14 +462,10 @@ _plat__NVEnable(
+         // storage. Or there is an error condition preventing us from
+         // accessing storage.  Check which is the case.
+         if (s_NVChipFileNeedsManufacture == FALSE) {
+-            // This condition means we cannot access storage. However, it
+-            // isn't up to the platform layer to decide what to do in this
+-            // case. The decision to proceed is made in the fTPM init code
+-            // in TA_CreateEntryPoint. Here, we're going to make sure that,
+-            // should we decide not to just TEE_Panic, we can continue
+-            // execution after (re)manufacture. Later an attempt at re-init
+-            // can be made by calling _plat__NvInitFromStorage again.
+-            retVal = _plat__NvEnable_RC_FAIL_RECOVERABLE;
++            // Storage unavailable or read failed: leave s_NVInitialized FALSE
++            // so a subsequent TA_CreateEntryPoint() / _plat__NVEnable() retries
++            // loading NV from storage instead of serving zeroed RAM state.
++            return _plat__NvEnable_RC_FAIL_RECOVERABLE;
+         }
+         else {
+             retVal = _plat__NvEnable_RC_SUCCESS;
+@@ -643,6 +677,29 @@ _plat__NvCommit(
+     return 0;
+ }
+ 
++#ifdef FTPM_NV_DEFER_CRB
++bool g_fTPMDeferNvWrite = false;
++
++//***_plat__NvFlush()
++// TA_FTPM_NV_FLUSH: write the blocks the CRB session left dirty. Called on a
++// session whose client serves storage RPCs. Fails if blocks stay dirty.
++TEE_Result
++_plat__NvFlush(
++    void
++    )
++{
++    if (!s_NVInitialized) {
++        return TEE_ERROR_STORAGE_NOT_AVAILABLE;
++    }
++    g_fTPMDeferNvWrite = false;
++    _plat__NvWriteBack();
++    if (!s_NVInitialized) {
++        return TEE_ERROR_STORAGE_NOT_AVAILABLE;   /* write-back failed */
++    }
++    return s_blockMap ? TEE_ERROR_STORAGE_NOT_AVAILABLE : TEE_SUCCESS;
++}
++#endif
++
+ //***_plat__SetNvAvail()
+ // Set the current NV state to available.  This function is for testing purpose
+ // only.  It is not part of the platform NV logic
+diff --git a/sub.mk b/sub.mk
+index 22bd860..3fb0c2e 100644
+--- a/sub.mk
++++ b/sub.mk
+@@ -1,5 +1,14 @@
+ CFG_FTPM_EMULATE_PPI ?= n
+ CFG_FTPM_TA_TEE_STORAGE_ID ?= TEE_STORAGE_PRIVATE
++CFG_FTPM_NV_RAM_ONLY ?= n
++# NV kept in TA memory only: no TEE storage, so no tee-supplicant RPC
++# (for normal worlds without a supplicant, e.g. Windows over a CRB SMC).
++cppflags-$(CFG_FTPM_NV_RAM_ONLY) += -DFTPM_NV_RAM_ONLY
++# Commands from the CRB SMC front end (no RPC) keep NV dirty in memory;
++# TA_FTPM_NV_FLUSH from a supplicant session writes it. Lets the CRB session
++# and one client session coexist.
++CFG_FTPM_NV_DEFER_CRB ?= n
++cppflags-$(CFG_FTPM_NV_DEFER_CRB) += -DFTPM_NV_DEFER_CRB
+ 
+ #
+ # The fTPM needs to overwrite some of the header files used in the

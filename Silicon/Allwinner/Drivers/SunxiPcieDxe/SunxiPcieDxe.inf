@@ -1,0 +1,46 @@
+## @file
+#  Allwinner PCIe root complex (DesignWare): power-up, link training,
+#  outbound windows; publishes SUNXI_PCIE_HOST_PROTOCOL for PciHostBridgeDxe.
+#
+#  Copyright (c) 2026, edk2-sunxi contributors. All rights reserved.<BR>
+#  SPDX-License-Identifier: GPL-2.0-or-later
+##
+
+[Defines]
+  INF_VERSION                    = 1.30
+  BASE_NAME                      = SunxiPcieDxe
+  FILE_GUID                      = 0c8e4d52-6b3f-4a7e-9d21-58f3a1c6b7e0
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = SunxiPcieDxeEntryPoint
+
+[Sources]
+  SunxiPcieDxe.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  Silicon/Allwinner/AllwinnerPkg.dec
+  Silicon/Common/CommonPkg.dec
+
+[LibraryClasses]
+  BaseLib
+  BaseMemoryLib
+  DebugLib
+  FdtDeviceLib
+  FdtHelperLib
+  FdtLib
+  IoLib
+  MemoryAllocationLib
+  PcdLib
+  TimerLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+
+[Protocols]
+  gSunxiPcieHostProtocolGuid      ## PRODUCES
+
+[Pcd]
+  gEfiMdePkgTokenSpaceGuid.PcdPciIoTranslation   ## PRODUCES
+
+[Depex]
+  gEfiPcdProtocolGuid

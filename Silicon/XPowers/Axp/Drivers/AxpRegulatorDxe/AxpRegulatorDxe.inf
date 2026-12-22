@@ -1,0 +1,39 @@
+## @file
+#  X-Powers AXP PMIC regulators as device tree regulator providers.
+#
+#  Copyright (c) 2026, edk2-sunxi contributors. All rights reserved.<BR>
+#  SPDX-License-Identifier: GPL-2.0-or-later
+##
+
+[Defines]
+  INF_VERSION                    = 1.30
+  BASE_NAME                      = AxpRegulatorDxe
+  FILE_GUID                      = 33292e46-39e9-440d-989a-827e5c443ee9
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = AxpRegulatorDxeEntryPoint
+
+[Sources]
+  AxpRegulatorDxe.c
+  AxpRegulators.h
+
+[Packages]
+  MdePkg/MdePkg.dec
+  Silicon/Common/CommonPkg.dec
+
+[LibraryClasses]
+  BaseLib
+  DebugLib
+  FdtDeviceLib
+  FdtHelperLib
+  FdtLib
+  MemoryAllocationLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+
+[Protocols]
+  gFdtI2cBusProtocolGuid          ## CONSUMES
+  gFdtRegulatorProtocolGuid       ## PRODUCES
+
+[Depex]
+  TRUE

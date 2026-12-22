@@ -1,0 +1,657 @@
+tee-supplicant: --rawfs, REE FS in a raw block-device area (edk2-sunxi #31)
+
+Base: OP-TEE/optee_client 19d2f5b. Build: cmake -DOPTEE_RAWFS_DIR=<edk2-sunxi>/Silicon/Common/Library/OpteeRawFs
+Run:   tee-supplicant --rawfs /dev/<disk>:<offset>:<size>  (same area UEFI OpteeSupplicantLib uses)
+       tee-supplicant --rawfs dt  (area from the firmware node "edk2-sunxi,optee-rawfs": storage, lun, offset, size)
+
+diff --git a/tee-supplicant/CMakeLists.txt b/tee-supplicant/CMakeLists.txt
+index 0ccbb63..95f164b 100644
+--- a/tee-supplicant/CMakeLists.txt
++++ b/tee-supplicant/CMakeLists.txt
+@@ -25,6 +25,14 @@ set(CFG_TEEPRIV_GROUP "teepriv" CACHE STRING "Group which has access to /dev/tee
+ set(CFG_TEE_SUPPL_USER "teesuppl" CACHE STRING "User account which tee-supplicant is started with")
+ set(CFG_TEE_SUPPL_GROUP "teesuppl" CACHE STRING "Group account which tee-supplicant is started with")
+ 
++# REE FS in a raw block-device area (edk2-sunxi OpteeRawFs, shared with UEFI
++# and Windows): -DOPTEE_RAWFS_DIR=<edk2-sunxi>/Silicon/Common/Library/OpteeRawFs
++set(OPTEE_RAWFS_DIR "" CACHE PATH "OpteeRawFs sources (enables --rawfs)")
++if(OPTEE_RAWFS_DIR)
++	set(SRC ${SRC} src/tee_supp_rawfs.c ${OPTEE_RAWFS_DIR}/OpteeRawFs.c
++		${OPTEE_RAWFS_DIR}/OpteeSuppFs.c)
++endif()
++
+ if(CFG_TEE_SUPP_PLUGINS)
+ 	set(CMAKE_INSTALL_RPATH "${CFG_TEE_PLUGIN_LOAD_PATH}")
+ endif()
+@@ -51,6 +59,14 @@ if(CFG_TA_GPROF_SUPPORT OR CFG_FTRACE_SUPPORT)
+ 	set(SRC ${SRC} src/prof.c)
+ endif()
+ 
++# REE FS in a raw block-device area (edk2-sunxi OpteeRawFs, shared with UEFI
++# and Windows): -DOPTEE_RAWFS_DIR=<edk2-sunxi>/Silicon/Common/Library/OpteeRawFs
++set(OPTEE_RAWFS_DIR "" CACHE PATH "OpteeRawFs sources (enables --rawfs)")
++if(OPTEE_RAWFS_DIR)
++	set(SRC ${SRC} src/tee_supp_rawfs.c ${OPTEE_RAWFS_DIR}/OpteeRawFs.c
++		${OPTEE_RAWFS_DIR}/OpteeSuppFs.c)
++endif()
++
+ if(CFG_TEE_SUPP_PLUGINS)
+ 	set(SRC ${SRC} src/plugin.c)
+ endif()
+@@ -60,6 +76,11 @@ endif()
+ ################################################################################
+ add_executable(${PROJECT_NAME} ${SRC})
+ 
++if(OPTEE_RAWFS_DIR)
++	target_compile_definitions(${PROJECT_NAME} PRIVATE -DCFG_TEE_SUPP_RAWFS)
++	target_include_directories(${PROJECT_NAME} PRIVATE ${OPTEE_RAWFS_DIR})
++endif()
++
+ ################################################################################
+ # Flags always set
+ ################################################################################
+@@ -93,6 +114,14 @@ if(CFG_FTRACE_SUPPORT)
+ 		PRIVATE -DCFG_FTRACE_SUPPORT)
+ endif()
+ 
++# REE FS in a raw block-device area (edk2-sunxi OpteeRawFs, shared with UEFI
++# and Windows): -DOPTEE_RAWFS_DIR=<edk2-sunxi>/Silicon/Common/Library/OpteeRawFs
++set(OPTEE_RAWFS_DIR "" CACHE PATH "OpteeRawFs sources (enables --rawfs)")
++if(OPTEE_RAWFS_DIR)
++	set(SRC ${SRC} src/tee_supp_rawfs.c ${OPTEE_RAWFS_DIR}/OpteeRawFs.c
++		${OPTEE_RAWFS_DIR}/OpteeSuppFs.c)
++endif()
++
+ if(CFG_TEE_SUPP_PLUGINS)
+ 	target_compile_definitions(${PROJECT_NAME}
+ 		PRIVATE -DTEE_SUPP_PLUGINS
+@@ -112,6 +141,14 @@ target_link_libraries(${PROJECT_NAME}
+ 	PRIVATE teec
+ )
+ 
++# REE FS in a raw block-device area (edk2-sunxi OpteeRawFs, shared with UEFI
++# and Windows): -DOPTEE_RAWFS_DIR=<edk2-sunxi>/Silicon/Common/Library/OpteeRawFs
++set(OPTEE_RAWFS_DIR "" CACHE PATH "OpteeRawFs sources (enables --rawfs)")
++if(OPTEE_RAWFS_DIR)
++	set(SRC ${SRC} src/tee_supp_rawfs.c ${OPTEE_RAWFS_DIR}/OpteeRawFs.c
++		${OPTEE_RAWFS_DIR}/OpteeSuppFs.c)
++endif()
++
+ if(CFG_TEE_SUPP_PLUGINS)
+ 	target_link_libraries(${PROJECT_NAME}
+ 		PRIVATE dl
+diff --git a/tee-supplicant/src/tee_supp_rawfs.c b/tee-supplicant/src/tee_supp_rawfs.c
+new file mode 100644
+index 0000000..ebd8fce
+--- /dev/null
++++ b/tee-supplicant/src/tee_supp_rawfs.c
+@@ -0,0 +1,459 @@
++// SPDX-License-Identifier: BSD-2-Clause
++/*
++ * REE FS in a raw area of a block device.
++ *
++ * With --rawfs <device>:<offset>:<size> (or --rawfs dt: the firmware device
++ * tree says where), OPTEE_MSG_RPC_CMD_FS is served from
++ * an OpteeRawFs area instead of files under --fs-parent-path. The UEFI and
++ * Windows supplicants use the same area and format, so the fTPM NV written
++ * by one OS is the one the next boot (firmware or another OS) loads.
++ *
++ * The format is the portable OpteeRawFs (edk2-sunxi
++ * Silicon/Common/Library/OpteeRawFs): two table copies with CRC and
++ * generation, data before table, so a power cut leaves the old or the new
++ * state. Every write is followed by fdatasync() for that ordering.
++ */
++
++#ifndef _GNU_SOURCE
++#define _GNU_SOURCE
++#endif
++#include <dirent.h>
++#include <errno.h>
++#include <fcntl.h>
++#include <ftw.h>
++#include <inttypes.h>
++#include <limits.h>
++#include <pthread.h>
++#include <stdbool.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <unistd.h>
++
++#ifndef __aligned
++#define __aligned(x) __attribute__((__aligned__(x)))
++#endif
++#include <linux/tee.h>
++
++#include <teec_trace.h>
++#include <tee_client_api.h>
++#include <tee_supplicant.h>
++#include <tee_supp_rawfs.h>
++
++#include "OpteeSuppFs.h"
++
++#define RAWFS_MAX_PARAMS 8
++
++static pthread_mutex_t rawfs_mu = PTHREAD_MUTEX_INITIALIZER;
++static const char *rawfs_spec;
++static int rawfs_fd = -1;
++static uint64_t rawfs_offset;
++static RAWFS rawfs;
++static SUPP_FS rawfs_supp;
++static bool rawfs_ready;
++
++static int dev_read(void *ctx, uint32_t lba, uint32_t count, void *buf)
++{
++	size_t len = (size_t)count * RAWFS_BLOCK;
++	off_t pos = (off_t)(rawfs_offset + (uint64_t)lba * RAWFS_BLOCK);
++	ssize_t r = 0;
++
++	(void)ctx;
++	while (len) {
++		r = pread(rawfs_fd, buf, len, pos);
++		if (r < 0 && errno == EINTR)
++			continue;
++		if (r <= 0)
++			return RAWFS_EIO;
++		buf = (uint8_t *)buf + r;
++		len -= r;
++		pos += r;
++	}
++	return RAWFS_OK;
++}
++
++static int dev_write(void *ctx, uint32_t lba, uint32_t count, const void *buf)
++{
++	size_t len = (size_t)count * RAWFS_BLOCK;
++	off_t pos = (off_t)(rawfs_offset + (uint64_t)lba * RAWFS_BLOCK);
++	ssize_t r = 0;
++
++	(void)ctx;
++	while (len) {
++		r = pwrite(rawfs_fd, buf, len, pos);
++		if (r < 0 && errno == EINTR)
++			continue;
++		if (r <= 0)
++			return RAWFS_EIO;
++		buf = (const uint8_t *)buf + r;
++		len -= r;
++		pos += r;
++	}
++	/* OpteeRawFs orders data before the table: keep that on the medium. */
++	return fdatasync(rawfs_fd) ? RAWFS_EIO : RAWFS_OK;
++}
++
++/* Both table blocks all 0x00 or all 0xFF: a never-written area. */
++static bool area_blank(void)
++{
++	static uint8_t buf[2 * RAWFS_BLOCK];
++	size_t n = 0;
++
++	if (dev_read(NULL, 0, 2, buf) != RAWFS_OK)
++		return false;
++	if (buf[0] != 0x00 && buf[0] != 0xFF)
++		return false;
++	for (n = 1; n < sizeof(buf); n++)
++		if (buf[n] != buf[0])
++			return false;
++	return true;
++}
++
++static int parse_u64(const char *s, char **end, uint64_t *v)
++{
++	unsigned long long x = 0;
++
++	errno = 0;
++	x = strtoull(s, end, 0);
++	if (errno || *end == s)
++		return -1;
++	switch (**end) {
++	case 'k': case 'K': x <<= 10; (*end)++; break;
++	case 'm': case 'M': x <<= 20; (*end)++; break;
++	default: break;
++	}
++	*v = x;
++	return 0;
++}
++
++void tee_supp_rawfs_set(const char *spec)
++{
++	rawfs_spec = spec;
++}
++
++/*
++ * --rawfs dt: the area from the firmware's device tree node
++ * "edk2-sunxi,optee-rawfs" (storage = <&controller>, lun, offset, size; the
++ * node UEFI uses), and the whole disk on that controller from sysfs: the
++ * /sys/block entry whose device, or a parent of it, has the controller as
++ * of_node; for SCSI (UFS) the device's LUN must be "lun". RAWFS_SYSROOT
++ * prefixes every path (host tests).
++ */
++#ifndef RAWFS_SYSROOT
++#define RAWFS_SYSROOT ""
++#endif
++#define RAWFS_DT_BASE RAWFS_SYSROOT "/sys/firmware/devicetree/base"
++#define RAWFS_SYS_BLOCK RAWFS_SYSROOT "/sys/block"
++#define RAWFS_DT_COMPAT "edk2-sunxi,optee-rawfs"
++
++static int read_prop(const char *node, const char *name, void *buf, size_t len)
++{
++	char path[PATH_MAX];
++	ssize_t r = 0;
++	int fd = -1;
++
++	if (snprintf(path, sizeof(path), "%s/%s", node, name) >= (int)sizeof(path))
++		return -1;
++	fd = open(path, O_RDONLY | O_CLOEXEC);
++	if (fd < 0)
++		return -1;
++	r = read(fd, buf, len);
++	close(fd);
++	return r;
++}
++
++static uint32_t be32_at(const uint8_t *p)
++{
++	return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 |
++	       (uint32_t)p[2] << 8 | p[3];
++}
++
++static char dt_found[PATH_MAX];
++static uint32_t dt_phandle;
++
++/* nftw callbacks: the raw area node, then the node with phandle dt_phandle. */
++static int find_compat(const char *path, const struct stat *st, int type,
++		       struct FTW *ftw)
++{
++	char buf[256] = { 0 };
++	ssize_t n = 0;
++	ssize_t i = 0;
++
++	(void)st; (void)ftw;
++	if (type != FTW_D)
++		return 0;
++	n = read_prop(path, "compatible", buf, sizeof(buf) - 1);
++	for (i = 0; i < n; i += strlen(buf + i) + 1) {
++		if (!strcmp(buf + i, RAWFS_DT_COMPAT)) {
++			snprintf(dt_found, sizeof(dt_found), "%s", path);
++			return 1;
++		}
++	}
++	return 0;
++}
++
++static int find_phandle(const char *path, const struct stat *st, int type,
++			struct FTW *ftw)
++{
++	uint8_t v[4];
++
++	(void)st; (void)ftw;
++	if (type != FTW_D)
++		return 0;
++	if (read_prop(path, "phandle", v, sizeof(v)) == 4 && be32_at(v) == dt_phandle) {
++		snprintf(dt_found, sizeof(dt_found), "%s", path);
++		return 1;
++	}
++	return 0;
++}
++
++/* Does dir, or one of its parents, have of_node == ctrl? */
++static bool on_controller(const char *dir, const char *ctrl)
++{
++	char path[PATH_MAX];
++	char node[PATH_MAX];
++	char *slash = NULL;
++
++	if (!realpath(dir, path))
++		return false;
++	for (;;) {
++		char link[PATH_MAX];
++
++		if (snprintf(link, sizeof(link), "%s/of_node", path) < (int)sizeof(link) &&
++		    realpath(link, node) && !strcmp(node, ctrl))
++			return true;
++		slash = strrchr(path, '/');
++		if (!slash || slash == path)
++			return false;
++		*slash = '\0';
++	}
++}
++
++/* SCSI device directory name "H:C:T:L" -> L. */
++static bool scsi_lun(const char *devdir, uint64_t *lun)
++{
++	char path[PATH_MAX];
++	const char *base = NULL;
++	unsigned int h = 0, c = 0, t = 0;
++	unsigned long long l = 0;
++	char extra = 0;
++
++	if (!realpath(devdir, path))
++		return false;
++	base = strrchr(path, '/');
++	base = base ? base + 1 : path;
++	if (sscanf(base, "%u:%u:%u:%llu%c", &h, &c, &t, &l, &extra) != 4)
++		return false;
++	*lun = l;
++	return true;
++}
++
++/* Build "<dev>:<offset>:<size>" from the device tree. */
++static char *rawfs_spec_from_dt(void)
++{
++	char area[PATH_MAX];
++	char ctrl[PATH_MAX];
++	char devdir[PATH_MAX];
++	uint8_t v[8];
++	uint64_t offset = 0, size = 0, lun = 0, dev_lun = 0;
++	char *spec = NULL;
++	struct dirent *e = NULL;
++	DIR *d = NULL;
++
++	dt_found[0] = '\0';
++	if (nftw(RAWFS_DT_BASE, find_compat, 16, FTW_PHYS) != 1) {
++		EMSG("rawfs: no \"" RAWFS_DT_COMPAT "\" node in the device tree");
++		return NULL;
++	}
++	snprintf(area, sizeof(area), "%s", dt_found);
++	if (read_prop(area, "offset", v, 8) != 8)
++		goto bad;
++	offset = (uint64_t)be32_at(v) << 32 | be32_at(v + 4);
++	if (read_prop(area, "size", v, 8) != 8)
++		goto bad;
++	size = (uint64_t)be32_at(v) << 32 | be32_at(v + 4);
++	if (read_prop(area, "lun", v, 4) == 4)
++		lun = be32_at(v);
++	if (read_prop(area, "storage", v, 4) != 4)
++		goto bad;
++	dt_phandle = be32_at(v);
++	dt_found[0] = '\0';
++	if (nftw(RAWFS_DT_BASE, find_phandle, 16, FTW_PHYS) != 1 ||
++	    !realpath(dt_found, ctrl))
++		goto bad;
++
++	d = opendir(RAWFS_SYS_BLOCK);
++	if (!d) {
++		EMSG("rawfs: %s: %s", RAWFS_SYS_BLOCK, strerror(errno));
++		return NULL;
++	}
++	while ((e = readdir(d))) {
++		if (e->d_name[0] == '.' || strstr(e->d_name, "boot") ||
++		    strstr(e->d_name, "rpmb"))
++			continue;
++		if (snprintf(devdir, sizeof(devdir), "%s/%s/device",
++			     RAWFS_SYS_BLOCK, e->d_name) >= (int)sizeof(devdir) ||
++		    !on_controller(devdir, ctrl))
++			continue;
++		if (scsi_lun(devdir, &dev_lun) && dev_lun != lun)
++			continue;
++		if (asprintf(&spec, "/dev/%s:%" PRIu64 ":%" PRIu64,
++			     e->d_name, offset, size) < 0)
++			spec = NULL;
++		break;
++	}
++	closedir(d);
++	if (!spec)
++		EMSG("rawfs: no disk on %s (LUN %" PRIu64 ")", ctrl, lun);
++	else
++		IMSG("rawfs: device tree gives %s", spec);
++	return spec;
++bad:
++	EMSG("rawfs: %s: storage / offset / size missing", area);
++	return NULL;
++}
++
++bool tee_supp_rawfs_enabled(void)
++{
++	return rawfs_spec != NULL;
++}
++
++/* "<device>:<offset>:<size>", offset and size in bytes (k / M suffixes). */
++static int rawfs_open_area(void)
++{
++	char *dev = NULL;
++	char *p = NULL;
++	char *end = NULL;
++	uint64_t size = 0;
++	const RAWFS_DEV ops = { NULL, dev_read, dev_write };
++	int r = 0;
++
++	if (!strcmp(rawfs_spec, "dt")) {
++		rawfs_spec = rawfs_spec_from_dt();
++		if (!rawfs_spec)
++			return -1;
++	}
++
++	dev = strdup(rawfs_spec);
++	if (!dev)
++		return -1;
++	p = strrchr(dev, ':');
++	if (!p || parse_u64(p + 1, &end, &size) || *end)
++		goto bad;
++	*p = '\0';
++	p = strrchr(dev, ':');
++	if (!p || parse_u64(p + 1, &end, &rawfs_offset) || *end)
++		goto bad;
++	*p = '\0';
++	if ((rawfs_offset % RAWFS_BLOCK) || (size % RAWFS_BLOCK) ||
++	    size < 2 * RAWFS_BLOCK ||
++	    size > (uint64_t)RAWFS_MAX_BLOCKS * RAWFS_BLOCK)
++		goto bad;
++
++	rawfs_fd = open(dev, O_RDWR | O_CLOEXEC);
++	if (rawfs_fd < 0) {
++		EMSG("rawfs: open %s: %s", dev, strerror(errno));
++		free(dev);
++		return -1;
++	}
++
++	r = rawfs_mount(&rawfs, &ops, (uint32_t)(size / RAWFS_BLOCK), 0);
++	if (r == RAWFS_ENOENT) {
++		if (!area_blank()) {
++			EMSG("rawfs: %s 0x%" PRIx64 "+0x%" PRIx64
++			     " is not blank and has no table; not formatting",
++			     dev, rawfs_offset, size);
++			goto fail;
++		}
++		IMSG("rawfs: formatting blank area %s 0x%" PRIx64 "+0x%" PRIx64,
++		     dev, rawfs_offset, size);
++		r = rawfs_mount(&rawfs, &ops, (uint32_t)(size / RAWFS_BLOCK), 1);
++	}
++	if (r != RAWFS_OK) {
++		EMSG("rawfs: mount %s: %d", dev, r);
++		goto fail;
++	}
++
++	memset(&rawfs_supp, 0, sizeof(rawfs_supp));
++	rawfs_supp.fs = &rawfs;
++	IMSG("rawfs: REE FS in %s 0x%" PRIx64 "+0x%" PRIx64,
++	     dev, rawfs_offset, size);
++	free(dev);
++	return 0;
++bad:
++	EMSG("rawfs: bad --rawfs \"%s\" (want <device>:<offset>:<size>, "
++	     "4 KiB aligned, 8 KiB .. 2 MiB)", rawfs_spec);
++	free(dev);
++	return -1;
++fail:
++	close(rawfs_fd);
++	rawfs_fd = -1;
++	free(dev);
++	return -1;
++}
++
++int tee_supp_rawfs_init(void)
++{
++	int r = 0;
++
++	if (!rawfs_spec)
++		return 0;
++	tee_supp_mutex_lock(&rawfs_mu);
++	if (!rawfs_ready) {
++		r = rawfs_open_area();
++		rawfs_ready = !r;
++	}
++	tee_supp_mutex_unlock(&rawfs_mu);
++	return r;
++}
++
++TEEC_Result tee_supp_rawfs_process(size_t num_params,
++				   struct tee_ioctl_param *params)
++{
++	SUPP_PARAM p[RAWFS_MAX_PARAMS];
++	uint32_t ret = 0;
++	size_t n = 0;
++
++	if (!num_params || num_params > RAWFS_MAX_PARAMS)
++		return TEEC_ERROR_BAD_PARAMETERS;
++
++	memset(p, 0, sizeof(p));
++	for (n = 0; n < num_params; n++) {
++		uint32_t type = params[n].attr & TEE_IOCTL_PARAM_ATTR_TYPE_MASK;
++
++		p[n].attr = type;
++		if (tee_supp_param_is_memref(params + n)) {
++			p[n].size = MEMREF_SIZE(params + n);
++			p[n].buf = tee_supp_param_to_va(params + n);
++			if (!p[n].buf && p[n].size)
++				return TEEC_ERROR_BAD_PARAMETERS;
++		} else if (tee_supp_param_is_value(params + n)) {
++			p[n].a = params[n].a;
++			p[n].b = params[n].b;
++			p[n].c = params[n].c;
++		} else if (type != TEE_IOCTL_PARAM_ATTR_TYPE_NONE) {
++			return TEEC_ERROR_BAD_PARAMETERS;
++		}
++	}
++
++	tee_supp_mutex_lock(&rawfs_mu);
++	if (!rawfs_ready && !rawfs_open_area())
++		rawfs_ready = true;
++	if (!rawfs_ready) {
++		tee_supp_mutex_unlock(&rawfs_mu);
++		return TEEC_ERROR_STORAGE_NOT_AVAILABLE;
++	}
++	ret = supp_fs_handle(&rawfs_supp, p, (uint32_t)num_params);
++	tee_supp_mutex_unlock(&rawfs_mu);
++
++	for (n = 0; n < num_params; n++) {
++		if (tee_supp_param_is_memref(params + n)) {
++			MEMREF_SIZE(params + n) = p[n].size;
++		} else if (tee_supp_param_is_value(params + n)) {
++			params[n].a = p[n].a;
++			params[n].b = p[n].b;
++			params[n].c = p[n].c;
++		}
++	}
++	return ret;
++}
+diff --git a/tee-supplicant/src/tee_supp_rawfs.h b/tee-supplicant/src/tee_supp_rawfs.h
+new file mode 100644
+index 0000000..dd4b834
+--- /dev/null
++++ b/tee-supplicant/src/tee_supp_rawfs.h
+@@ -0,0 +1,36 @@
++/* SPDX-License-Identifier: BSD-2-Clause */
++/* REE FS in a raw block-device area (OpteeRawFs format), see tee_supp_rawfs.c. */
++#ifndef TEE_SUPP_RAWFS_H
++#define TEE_SUPP_RAWFS_H
++
++#include <stdbool.h>
++#include <stddef.h>
++#include <stdio.h>
++#include <stdlib.h>
++struct tee_ioctl_param;
++#include <tee_client_api.h>
++
++#ifdef CFG_TEE_SUPP_RAWFS
++void tee_supp_rawfs_set(const char *spec);
++bool tee_supp_rawfs_enabled(void);
++int tee_supp_rawfs_init(void);
++TEEC_Result tee_supp_rawfs_process(size_t num_params,
++				   struct tee_ioctl_param *params);
++#else
++static inline void tee_supp_rawfs_set(const char *spec)
++{
++	fprintf(stderr, "--rawfs %s: built without OPTEE_RAWFS_DIR\n", spec);
++	exit(EXIT_FAILURE);
++}
++static inline bool tee_supp_rawfs_enabled(void) { return false; }
++static inline int tee_supp_rawfs_init(void) { return 0; }
++static inline TEEC_Result tee_supp_rawfs_process(size_t n,
++						 struct tee_ioctl_param *p)
++{
++	(void)n;
++	(void)p;
++	return TEEC_ERROR_NOT_SUPPORTED;
++}
++#endif
++
++#endif
+diff --git a/tee-supplicant/src/tee_supplicant.c b/tee-supplicant/src/tee_supplicant.c
+index a434308..dbb488e 100644
+--- a/tee-supplicant/src/tee_supplicant.c
++++ b/tee-supplicant/src/tee_supplicant.c
+@@ -52,6 +52,7 @@
+ #include <teec_trace.h>
+ #include <tee_socket.h>
+ #include <tee_supp_fs.h>
++#include <tee_supp_rawfs.h>
+ #include <tee_supplicant.h>
+ #include <sd_notify.h>
+ #include <unistd.h>
+@@ -513,6 +514,8 @@ static int usage(int status)
+ 			supplicant_params.plugin_load_path);
+ 	fprintf(stderr, "\t-r, --rpmb-cid: RPMB device identification register "
+ 			"(CID) in hexadecimal\n");
++	fprintf(stderr, "\t-R, --rawfs: REE FS in a raw area <device>:<offset>:<size> "
++			"or \"dt\" (from the firmware device tree; OpteeRawFs, shared with UEFI and Windows)\n");
+ 	return status;
+ }
+ 
+@@ -666,7 +669,10 @@ static bool process_one_request(struct thread_arg *arg)
+ 		ret = load_ta(num_params, params);
+ 		break;
+ 	case OPTEE_MSG_RPC_CMD_FS:
+-		ret = tee_supp_fs_process(num_params, params);
++		if (tee_supp_rawfs_enabled())
++			ret = tee_supp_rawfs_process(num_params, params);
++		else
++			ret = tee_supp_fs_process(num_params, params);
+ 		break;
+ 	case OPTEE_MSG_RPC_CMD_RPMB:
+ 		ret = process_rpmb(num_params, params);
+@@ -881,10 +887,11 @@ int main(int argc, char *argv[])
+ 		{ "ta-dir",          required_argument, 0, 't' },
+ 		{ "plugin-path",     required_argument, 0, 'p' },
+ 		{ "rpmb-cid",        required_argument, 0, 'r' },
++		{ "rawfs",           required_argument, 0, 'R' },
+ 		{ 0, 0, 0, 0 }
+ 	};
+ 
+-	while ((opt = getopt_long(argc, argv, "hdf:l:t:p:r:",
++	while ((opt = getopt_long(argc, argv, "hdf:l:t:p:r:R:",
+ 				long_options, &long_index )) != -1) {
+ 		switch (opt) {
+ 			case 'h' :
+@@ -908,6 +915,9 @@ int main(int argc, char *argv[])
+ 			case 'r':
+ 				supplicant_params.rpmb_cid = optarg;
+ 				break;
++			case 'R':
++				tee_supp_rawfs_set(optarg);
++				break;
+ 			default:
+ 				return usage(EXIT_FAILURE);
+ 		}
+@@ -933,6 +943,11 @@ int main(int argc, char *argv[])
+ 
+ 	set_ta_path();
+ 
++	if (tee_supp_rawfs_init() != 0) {
++		EMSG("failed to open the --rawfs area");
++		exit(EXIT_FAILURE);
++	}
++
+ 	if (plugin_load_all() != 0) {
+ 		EMSG("failed to load plugins");
+ 		exit(EXIT_FAILURE);

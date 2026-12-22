@@ -1,0 +1,107 @@
+name: Build ARM64 UEFI firmware
+
+on:
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+    inputs:
+      target:
+        description: EDK II build target
+        type: choice
+        default: all
+        options:
+          - all
+          - RELEASE
+          - DEBUG
+  workflow_call:
+    inputs:
+      target:
+        type: string
+        default: all
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-firmware-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-board:
+    name: Build ${{ matrix.board }} (${{ matrix.target }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        board:
+          - radxa-cubie-a7z
+          - radxa-cm-a7
+        target: ${{ fromJSON((inputs.target || 'all') == 'all' && '["RELEASE","DEBUG"]' || format('["{0}"]', inputs.target)) }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Initialize edk2 and OP-TEE submodules
+        run: |
+          git submodule update --init edk2 optee_os optee_ftpm ms-tpm-20-ref
+          git -C edk2 submodule update --init
+
+      - name: Install build dependencies and ccache
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            acpica-tools binutils-aarch64-linux-gnu build-essential ccache \
+            curl device-tree-compiler gcc-aarch64-linux-gnu \
+            libc6-dev-arm64-cross libssl-dev nasm patch python3 \
+            python3-cryptography python3-pycryptodome python3-pyelftools \
+            tar uuid-dev xz-utils
+          aarch64-linux-gnu-gcc --version
+
+      - name: Compute cache keys
+        id: keys
+        run: |
+          edk2_sha=$(git rev-parse HEAD:edk2)
+          echo "edk2_sha=${edk2_sha}" >> "$GITHUB_OUTPUT"
+
+      - name: Cache EDK II BaseTools
+        uses: actions/cache@v4
+        with:
+          path: edk2/BaseTools/Source/C/bin
+          key: basetools-ubuntu24-${{ steps.keys.outputs.edk2_sha }}
+          restore-keys: |
+            basetools-ubuntu24-
+
+      - name: Cache vendor firmware packages
+        uses: actions/cache@v4
+        with:
+          path: misc/vendor/${{ matrix.board }}
+          key: vendor-${{ matrix.board }}-${{ hashFiles('configs/soc/a733.conf', format('configs/{0}.conf', matrix.board), 'tools/fetch_vendor.sh') }}
+
+      - name: Cache ccache (${{ matrix.board }} ${{ matrix.target }})
+        uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: ccache-${{ matrix.board }}-${{ matrix.target }}-${{ github.sha }}
+          restore-keys: |
+            ccache-${{ matrix.board }}-${{ matrix.target }}-
+            ccache-${{ matrix.board }}-
+            ccache-
+
+      - name: Build and verify complete board firmware
+        env:
+          CCACHE_DIR: ${{ github.workspace }}/.ccache
+          CCACHE_BASEDIR: ${{ github.workspace }}
+          CCACHE_NOHASHDIR: "true"
+          CCACHE_COMPRESS: "true"
+          CCACHE_MAXSIZE: "1G"
+          CCACHE_SLOPPINESS: "time_macros,include_file_mtime,include_file_ctime"
+        run: bash tools/ci/build-board.sh "${{ matrix.board }}" "${{ matrix.target }}"
+
+      - name: Upload board firmware artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: firmware-${{ matrix.board }}-${{ matrix.target }}
+          path: out/${{ matrix.board }}
+          if-no-files-found: error
+          retention-days: 14
