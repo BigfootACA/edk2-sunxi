@@ -7,3 +7,5 @@
 
   INF Silicon/XPowers/Axp/Drivers/AxpRegulatorDxe/AxpRegulatorDxe.inf
   INF Silicon/Common/Drivers/TcpciDxe/TcpciDxe.inf
+
+!include Platform/Radxa/Overlays/RadxaOverlays.fdf.inc

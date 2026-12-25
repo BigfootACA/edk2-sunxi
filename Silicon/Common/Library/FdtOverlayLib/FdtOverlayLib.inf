@@ -1,0 +1,27 @@
+## @file
+#  Device tree overlay (.dtbo) application library.
+#
+#  Copyright (c) 2026, edk2-sunxi contributors. All rights reserved.<BR>
+#  SPDX-License-Identifier: GPL-2.0-or-later
+##
+
+[Defines]
+  INF_VERSION                    = 1.30
+  BASE_NAME                      = FdtOverlayLib
+  FILE_GUID                      = c8e41a93-5f20-4b71-9d46-21a8e30f7c54
+  MODULE_TYPE                    = BASE
+  VERSION_STRING                 = 1.0
+  LIBRARY_CLASS                  = FdtOverlayLib
+
+[Sources]
+  FdtOverlayLib.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  Silicon/Common/CommonPkg.dec
+
+[LibraryClasses]
+  BaseMemoryLib
+  DebugLib
+  FdtLib
+  MemoryAllocationLib

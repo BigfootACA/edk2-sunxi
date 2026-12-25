@@ -70,7 +70,6 @@
 
 	chosen {
 		allwinner,usb-device = <&udc>;	/* the Fastboot port */
-		edk2,shutdown-resets;		/* bench board: no power switch in reach */
 	};
 };
 

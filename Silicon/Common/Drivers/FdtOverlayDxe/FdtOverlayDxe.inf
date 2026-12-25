@@ -1,0 +1,52 @@
+## @file
+#  Runtime Device Tree Overlay (.dtbo) auto-discovery and application driver.
+#
+#  Copyright (c) 2026, edk2-sunxi contributors. All rights reserved.<BR>
+#  SPDX-License-Identifier: GPL-2.0-or-later
+##
+
+[Defines]
+  INF_VERSION                    = 1.30
+  BASE_NAME                      = FdtOverlayDxe
+  FILE_GUID                      = 9a3d7b52-6e14-48c9-b502-7f4e18c3a6d1
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = FdtOverlayDxeEntryPoint
+
+[Sources]
+  FdtOverlayDxe.c
+  FdtOverlayI2c.c
+  FdtOverlayProbe.h
+
+[Packages]
+  MdePkg/MdePkg.dec
+  Silicon/Common/CommonPkg.dec
+
+[LibraryClasses]
+  BaseLib
+  BaseMemoryLib
+  DebugLib
+  FdtDeviceLib
+  FdtHelperLib
+  FdtLib
+  FdtOverlayLib
+  MemoryAllocationLib
+  TimerLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+
+[Guids]
+  gEfiEndOfDxeEventGroupGuid                ## CONSUMES
+  gFdtOverlayFileGuid                       ## CONSUMES
+
+[Protocols]
+  gEfiFirmwareVolume2ProtocolGuid           ## CONSUMES
+  gFdtClockProtocolGuid                     ## CONSUMES
+  gFdtPinctrlProtocolGuid                   ## CONSUMES
+  gFdtGpioProtocolGuid                      ## CONSUMES
+  gFdtRegulatorProtocolGuid                 ## CONSUMES
+  gFdtI2cBusProtocolGuid                    ## CONSUMES
+  gFdtOverlaysReadyProtocolGuid             ## PRODUCES
+
+[Depex]
+  TRUE

@@ -19,10 +19,15 @@
 [LibraryClasses]
   FdtHelperLib|Include/Library/FdtHelperLib.h
   FdtDeviceLib|Include/Library/FdtDeviceLib.h
+  FdtOverlayLib|Include/Library/FdtOverlayLib.h
   SmbiosPlatformLib|Include/Library/SmbiosPlatformLib.h
   ArmPpuLib|Include/Library/ArmPpuLib.h
   OpteeRawFsLib|Library/OpteeRawFs/OpteeMsgClient.h
   OpteeSupplicantLib|Include/Library/OpteeSupplicantLib.h
+
+[Guids]
+  ## FILE FREEFORM in FvMain carrying compiled .dtbo overlay RAW sections
+  gFdtOverlayFileGuid           = { 0x7b4e9c12, 0x3a6f, 0x4d8e, { 0x91, 0x5c, 0x2f, 0x8a, 0x4b, 0x6d, 0x1e, 0x30 } }
 
 [Protocols]
   ## Include/Protocol/FdtProvider.h
@@ -52,3 +57,5 @@
   gOpteeSupplicantProtocolGuid  = { 0x6c1f3a2e, 0x8d47, 0x4b9e, { 0x9a, 0x51, 0x0e, 0x7c, 0x2b, 0x64, 0xd3, 0x18 } }
   ## NULL interface: OpteeStmmDxe found no StMM; StmmAbsentDepexLib releases VariableRuntimeDxe
   gOpteeStmmAbsentProtocolGuid  = { 0x2f7d4c68, 0x9e15, 0x4a3b, { 0x86, 0xc2, 0x5d, 0x0a, 0xe9, 0x37, 0x41, 0xbf } }
+  ## NULL interface: FdtOverlayDxe finished probing and applying runtime DT overlays
+  gFdtOverlaysReadyProtocolGuid = { 0x4c9a2e71, 0x8b15, 0x4f3d, { 0xa6, 0x24, 0x7e, 0x19, 0x5c, 0x83, 0xd0, 0x42 } }

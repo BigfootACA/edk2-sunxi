@@ -9,6 +9,7 @@
 [LibraryClasses.common]
   FdtHelperLib|Silicon/Common/Library/FdtHelperLib/FdtHelperLib.inf
   FdtDeviceLib|Silicon/Common/Library/FdtDeviceLib/FdtDeviceLib.inf
+  FdtOverlayLib|Silicon/Common/Library/FdtOverlayLib/FdtOverlayLib.inf
 
 [PcdsDynamicDefault.common]
   # Filled in from the device tree by FdtArmGicLib / FdtArmTimerLib.
@@ -22,6 +23,7 @@
 
 [Components.common]
   EmbeddedPkg/Drivers/FdtClientDxe/FdtClientDxe.inf
+  Silicon/Common/Drivers/FdtOverlayDxe/FdtOverlayDxe.inf
   Silicon/Common/Drivers/FixedRegulatorDxe/FixedRegulatorDxe.inf
   ArmPkg/Drivers/ArmGicDxe/ArmGicV3Dxe.inf {
     <LibraryClasses>

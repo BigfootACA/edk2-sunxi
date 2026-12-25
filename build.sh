@@ -107,7 +107,8 @@ set -u
 #
 # Firmware
 #
-FIRMWARE_VER=$(git -C "$ROOT" describe --tags --always 2>/dev/null || echo dev)
+# Version tags only: the rolling "dev" release tag says nothing.
+FIRMWARE_VER=$(git -C "$ROOT" describe --tags --match 'v[0-9]*' --always 2>/dev/null || echo dev)
 if [[ "$FIRMWARE_VER" != "dev" ]] && \
 	[[ -n "$(git -C "$ROOT" status --porcelain --untracked-files=no --ignore-submodules=dirty 2>/dev/null)" ]]; then
 	FIRMWARE_VER="${FIRMWARE_VER}-dirty"
@@ -127,6 +128,26 @@ if [[ $SOC == a733 ]]; then
 			touch -c "$ROOT/${DSC_FILE%/*}/DeviceTree/$BOARD-uefi.dts"
 		fi
 	done
+fi
+# Compile runtime device tree overlays (.dtso -> .dtbo) packed into FvMain.
+OVERLAY_SRC_DIR=$ROOT/Platform/Radxa/Overlays
+if [[ -d $OVERLAY_SRC_DIR ]]; then
+	OVERLAY_OUT_DIR=$BUILD_DIR/Overlays
+	mkdir -p "$OVERLAY_OUT_DIR"
+	shopt -s nullglob
+	for dtso in "$OVERLAY_SRC_DIR"/*.dtso; do
+		base=$(basename "$dtso" .dtso)
+		dtbo=$OVERLAY_OUT_DIR/$base.dtbo
+		if [[ ! -f $dtbo || $dtso -nt $dtbo ]]; then
+			cpp -nostdinc -undef -x assembler-with-cpp \
+				-I "$ROOT/devicetree/vendor/include" \
+				-I "$ROOT/Silicon/Common/Include" \
+				"$dtso" | dtc -@ -I dts -O dtb \
+				-Wno-unit_address_vs_reg -Wno-reg_format -Wno-avoid_default_addr_size \
+				-Wno-graph_port -Wno-graph_endpoint -o "$dtbo" -
+		fi
+	done
+	shopt -u nullglob
 fi
 build -a AARCH64 -t "$TOOLCHAIN" -b "$TARGET" -n "$JOBS" \
 	-p "$DSC_FILE" -D FIRMWARE_VER="$FIRMWARE_VER" -D FIRMWARE_REVISION="$FIRMWARE_REVISION" \

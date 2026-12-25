@@ -126,6 +126,7 @@ IsFixedClock (
 // the phandle (a later FdtSetProp moves offsets: then it is rebuilt).
 //
 STATIC CONST VOID  *mPhandleFdt;
+STATIC UINT32      mPhandleStructSize;
 STATIC INT32       *mPhandleOffsets;
 STATIC UINT32      mPhandleMax;
 
@@ -152,8 +153,9 @@ BuildPhandleTable (
     }
   }
 
-  mPhandleFdt = Fdt;
-  mPhandleMax = 0;
+  mPhandleFdt        = Fdt;
+  mPhandleStructSize = Fdt32ToCpu (((CONST FDT_HEADER *)Fdt)->SizeDtStruct);
+  mPhandleMax        = 0;
   if ((Max == 0) || (Max > SIZE_64KB)) {
     return;
   }
@@ -185,12 +187,16 @@ PhandleOffset (
   UINTN  Pass;
 
   for (Pass = 0; Pass < 2; Pass++) {
-    if ((Fdt != mPhandleFdt) || (Pass == 1)) {
+    if ((Fdt != mPhandleFdt) || (Fdt32ToCpu (((CONST FDT_HEADER *)Fdt)->SizeDtStruct) != mPhandleStructSize) || (Pass == 1)) {
       BuildPhandleTable (Fdt);
     }
 
-    if ((mPhandleOffsets == NULL) || (Phandle == 0) || (Phandle > mPhandleMax)) {
+    if ((mPhandleOffsets == NULL) || (Phandle == 0)) {
       break;
+    }
+
+    if (Phandle > mPhandleMax) {
+      continue;
     }
 
     Node = mPhandleOffsets[Phandle];

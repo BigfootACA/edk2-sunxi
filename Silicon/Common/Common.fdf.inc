@@ -6,6 +6,7 @@
 ##
 
   INF EmbeddedPkg/Drivers/FdtClientDxe/FdtClientDxe.inf
+  INF Silicon/Common/Drivers/FdtOverlayDxe/FdtOverlayDxe.inf
   INF Silicon/Common/Drivers/FixedRegulatorDxe/FixedRegulatorDxe.inf
   INF ArmPkg/Drivers/ArmGicDxe/ArmGicV3Dxe.inf
   INF ArmPkg/Drivers/TimerDxe/TimerDxe.inf

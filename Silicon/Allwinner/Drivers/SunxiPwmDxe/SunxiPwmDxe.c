@@ -38,11 +38,13 @@ STATIC CONST CHAR8 *CONST  mPwmCompatible[] = {
   NULL
 };
 
+#define PWM_PATH_MAX         160
+
 typedef struct {
-  INT32     Fan;
-  INT32     Controller;
-  INT32     Channel;       // the "sunxi-pwms" child carrying the pinctrl
-  UINT32    Index;         // channel number within the controller
+  CHAR8     FanPath[PWM_PATH_MAX];
+  CHAR8     ControllerPath[PWM_PATH_MAX];
+  CHAR8     ChannelPath[PWM_PATH_MAX];    // the "sunxi-pwms" child carrying the pinctrl
+  UINT32    Index;                        // channel number within the controller
   UINT64    PeriodNs;
   BOOLEAN   Inverted;
   UINT32    DutyPermille;
@@ -103,27 +105,36 @@ PwmTiming (
 STATIC
 VOID
 PwmFanStart (
-  IN PWM_FAN  *Fan,
+  IN PWM_FAN     *Fan,
   IN CONST VOID  *Fdt
   )
 {
-  UINT64 Base;
-  UINT32 DivM, Prescale, Cycles, Active, Pair, Value, Wait;
-  EFI_STATUS Status;
+  UINT64      Base;
+  UINT32      DivM, Prescale, Cycles, Active, Pair, Value, Wait;
+  INT32       FanNode, ControllerNode, ChannelNode;
+  EFI_STATUS  Status;
 
-  if (EFI_ERROR (FdtHelperGetReg (Fdt, Fan->Controller, 0, &Base, NULL)) ||
-      !PwmTiming (Fan->PeriodNs, &DivM, &Prescale, &Cycles))
-  {
-    DEBUG ((DEBUG_ERROR, "%a: %a: controller or period %lu ns unusable\n", __func__,
-      FdtGetName ((VOID *)Fdt, Fan->Fan, NULL), Fan->PeriodNs));
+  FanNode        = FdtPathOffset (Fdt, Fan->FanPath);
+  ControllerNode = FdtPathOffset (Fdt, Fan->ControllerPath);
+  ChannelNode    = FdtPathOffset (Fdt, Fan->ChannelPath);
+  if ((FanNode < 0) || (ControllerNode < 0) || (ChannelNode < 0)) {
+    DEBUG ((DEBUG_ERROR, "%a: %a: FDT node vanished\n", __func__, Fan->FanPath));
     return;
   }
 
-  Status = FdtDeviceEnable (Fdt, Fan->Fan);              // fan-supply
-  if (!EFI_ERROR (Status)) Status = FdtDeviceEnable (Fdt, Fan->Controller);
-  if (!EFI_ERROR (Status)) Status = FdtDeviceSetPinctrlState (Fdt, Fan->Channel, "active");
+  if (EFI_ERROR (FdtHelperGetReg (Fdt, ControllerNode, 0, &Base, NULL)) ||
+      !PwmTiming (Fan->PeriodNs, &DivM, &Prescale, &Cycles))
+  {
+    DEBUG ((DEBUG_ERROR, "%a: %a: controller or period %lu ns unusable\n", __func__,
+      FdtGetName ((VOID *)Fdt, FanNode, NULL), Fan->PeriodNs));
+    return;
+  }
+
+  Status = FdtDeviceEnable (Fdt, FanNode);              // fan-supply
+  if (!EFI_ERROR (Status)) Status = FdtDeviceEnable (Fdt, ControllerNode);
+  if (!EFI_ERROR (Status)) Status = FdtDeviceSetPinctrlState (Fdt, ChannelNode, "active");
   if (EFI_ERROR (Status)) {
-    DEBUG ((DEBUG_ERROR, "%a: %a: power / clock / pinmux: %r\n", __func__, FdtGetName ((VOID *)Fdt, Fan->Fan, NULL), Status));
+    DEBUG ((DEBUG_ERROR, "%a: %a: power / clock / pinmux: %r\n", __func__, FdtGetName ((VOID *)Fdt, FanNode, NULL), Status));
     return;
   }
 
@@ -148,7 +159,7 @@ PwmFanStart (
   MmioOr32 (Base + PWM_PER, 1U << Fan->Index);
 
   DEBUG ((DEBUG_INFO, "%a: %a on %a channel %u: %lu ns, duty %u/1000, 24 MHz / %u / %u, %u counts\n", __func__,
-    FdtGetName ((VOID *)Fdt, Fan->Fan, NULL), FdtGetName ((VOID *)Fdt, Fan->Controller, NULL), Fan->Index, Fan->PeriodNs,
+    FdtGetName ((VOID *)Fdt, FanNode, NULL), FdtGetName ((VOID *)Fdt, ControllerNode, NULL), Fan->Index, Fan->PeriodNs,
     Fan->DutyPermille, 1U << DivM, Prescale, Cycles));
 }
 
@@ -174,9 +185,16 @@ PwmControllerReady (
   IN VOID        *Context
   )
 {
-  PWM_FAN *Fan = Context;
+  PWM_FAN  *Fan = Context;
+  INT32    ChannelNode;
 
-  FdtDeviceWhenReady (Fdt, Fan->Channel, PwmChannelReady, Fan);
+  ChannelNode = FdtPathOffset (Fdt, Fan->ChannelPath);
+  if (ChannelNode < 0) {
+    FreePool (Fan);
+    return;
+  }
+
+  FdtDeviceWhenReady (Fdt, ChannelNode, PwmChannelReady, Fan);
 }
 
 STATIC
@@ -188,9 +206,16 @@ PwmFanReady (
   IN VOID        *Context
   )
 {
-  PWM_FAN *Fan = Context;
+  PWM_FAN  *Fan = Context;
+  INT32    ControllerNode;
 
-  FdtDeviceWhenReady (Fdt, Fan->Controller, PwmControllerReady, Fan);
+  ControllerNode = FdtPathOffset (Fdt, Fan->ControllerPath);
+  if (ControllerNode < 0) {
+    FreePool (Fan);
+    return;
+  }
+
+  FdtDeviceWhenReady (Fdt, ControllerNode, PwmControllerReady, Fan);
 }
 
 //
@@ -208,25 +233,32 @@ PwmFanParse (
 {
   CONST UINT32 *Pwms, *Children, *Levels;
   INT32 Length, ChildLength, LevelLength, Index;
+  INT32 Controller, Channel;
   UINT32 Highest = 255;
 
   Pwms = FdtGetProp (Fdt, Node, "pwms", &Length);
   if ((Pwms == NULL) || (Length < (INT32)(3 * sizeof (UINT32)))) return FALSE;
-  Fan->Fan        = Node;
-  Fan->Controller = FdtNodeOffsetByPhandle (Fdt, Fdt32ToCpu (Pwms[0]));
+  Controller      = FdtNodeOffsetByPhandle (Fdt, Fdt32ToCpu (Pwms[0]));
   Fan->Index      = Fdt32ToCpu (Pwms[1]);
   Fan->PeriodNs   = Fdt32ToCpu (Pwms[2]);
   Fan->Inverted   = (Length >= (INT32)(4 * sizeof (UINT32))) && ((Fdt32ToCpu (Pwms[3]) & PWM_POLARITY_INVERTED) != 0);
-  if ((Fan->Controller < 0) || !IsCompatible (Fdt, Fan->Controller, mPwmCompatible) ||
-      !FdtHelperIsAvailable (Fdt, Fan->Controller) || (Fan->Index >= PWM_CHANNELS))
+  if ((Controller < 0) || !IsCompatible (Fdt, Controller, mPwmCompatible) ||
+      !FdtHelperIsAvailable (Fdt, Controller) || (Fan->Index >= PWM_CHANNELS))
   {
     return FALSE;
   }
 
-  Children = FdtGetProp (Fdt, Fan->Controller, "sunxi-pwms", &ChildLength);
+  Children = FdtGetProp (Fdt, Controller, "sunxi-pwms", &ChildLength);
   if ((Children == NULL) || ((UINT32)ChildLength < (Fan->Index + 1) * sizeof (UINT32))) return FALSE;
-  Fan->Channel = FdtNodeOffsetByPhandle (Fdt, Fdt32ToCpu (Children[Fan->Index]));
-  if (Fan->Channel < 0) return FALSE;
+  Channel = FdtNodeOffsetByPhandle (Fdt, Fdt32ToCpu (Children[Fan->Index]));
+  if (Channel < 0) return FALSE;
+
+  if ((FdtGetPath ((VOID *)Fdt, Node, Fan->FanPath, sizeof (Fan->FanPath)) != 0) ||
+      (FdtGetPath ((VOID *)Fdt, Controller, Fan->ControllerPath, sizeof (Fan->ControllerPath)) != 0) ||
+      (FdtGetPath ((VOID *)Fdt, Channel, Fan->ChannelPath, sizeof (Fan->ChannelPath)) != 0))
+  {
+    return FALSE;
+  }
 
   Levels = FdtGetProp (Fdt, Node, "cooling-levels", &LevelLength);
   if ((Levels != NULL) && (LevelLength >= (INT32)sizeof (UINT32))) {

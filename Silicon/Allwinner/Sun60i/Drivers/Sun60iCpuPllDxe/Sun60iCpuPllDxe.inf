@@ -39,6 +39,7 @@
 
 [Protocols]
   gCpuPerfHandoffProtocolGuid      ## PRODUCES
+  gFdtOverlaysReadyProtocolGuid    ## NOTIFY
   gFdtRegulatorProtocolGuid        ## NOTIFY
 
 [Depex]

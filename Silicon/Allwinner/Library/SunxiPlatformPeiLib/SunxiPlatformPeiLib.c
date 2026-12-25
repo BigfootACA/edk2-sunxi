@@ -24,7 +24,7 @@
 #include <Library/PcdLib.h>
 #include <Library/SunxiBootInfoLib.h>
 
-#define FDT_PADDING  SIZE_64KB
+#define FDT_PADDING  SIZE_256KB
 
 //
 // Filled in by SunxiPlatformLib's ArmPlatformPeiBootAction.

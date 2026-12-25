@@ -7,6 +7,8 @@
 
   INF Silicon/XPowers/Axp/Drivers/AxpRegulatorDxe/AxpRegulatorDxe.inf
 
+!include Platform/Radxa/Overlays/RadxaOverlays.fdf.inc
+
 !if $(CMA7_RTL_DMA_TEST) == TRUE
   INF MdeModulePkg/Universal/FvSimpleFileSystemDxe/FvSimpleFileSystemDxe.inf
   INF Platform/Radxa/CMA7/RtlDmaTest/RtlDmaTest.inf

@@ -79,9 +79,12 @@ typedef struct {
 STATIC struct {
   CONST VOID                   *Fdt;
   INT32                        Node;
+  UINT32                       FdtStructSize;
   UINTN                        Base;
   CPUPLL_DOMAIN                Domains[CPUPLL_DOMAINS];
   EFI_EVENT                    Event;
+  EFI_EVENT                    OverlayEvent;
+  BOOLEAN                      Done;
   BOOLEAN                      Parsed;
   CPU_PERF_HANDOFF_PROTOCOL    Handoff;
 } mPll;
@@ -880,6 +883,36 @@ OnRegulator (
   EFI_HANDLE  Handle;
   EFI_STATUS  Status;
   UINTN       Index;
+  VOID        *Proto;
+
+  if (mPll.Done) {
+    return;
+  }
+
+  //
+  // Wait for FdtOverlayDxe so our cached FDT offsets and Handoff string/node
+  // references are resolved against the final post-overlay FDT.
+  //
+  if (EFI_ERROR (gBS->LocateProtocol (&gFdtOverlaysReadyProtocolGuid, NULL, &Proto))) {
+    return;
+  }
+
+  //
+  // Re-resolve FDT offsets if an in-place overlay modified the FDT struct block
+  // since our last pass.
+  //
+  if (mPll.FdtStructSize != Fdt32ToCpu (((CONST FDT_HEADER *)mPll.Fdt)->SizeDtStruct)) {
+    mPll.Node          = FdtHelperFindCompatible (mPll.Fdt, -1, mCompatibles, NULL);
+    mPll.FdtStructSize = Fdt32ToCpu (((CONST FDT_HEADER *)mPll.Fdt)->SizeDtStruct);
+    mPll.Parsed        = FALSE;
+    if (mPll.Node < 0) {
+      DEBUG ((DEBUG_WARN, "Sun60iCpuPll: cpupll node lost after FDT update\n"));
+      mPll.Done = TRUE;
+      if (mPll.Event != NULL) { gBS->CloseEvent (mPll.Event); mPll.Event = NULL; }
+      if (mPll.OverlayEvent != NULL) { gBS->CloseEvent (mPll.OverlayEvent); mPll.OverlayEvent = NULL; }
+      return;
+    }
+  }
 
   //
   // The reference clock (CCU provider) first: the bin name carries it.
@@ -892,7 +925,9 @@ OnRegulator (
 
     if (EFI_ERROR (Status) || !ParseTree ()) {
       DEBUG ((DEBUG_WARN, "Sun60iCpuPll: no CPU performance handoff\n"));
-      gBS->CloseEvent (Event);
+      mPll.Done = TRUE;
+      if (mPll.Event != NULL) { gBS->CloseEvent (mPll.Event); mPll.Event = NULL; }
+      if (mPll.OverlayEvent != NULL) { gBS->CloseEvent (mPll.OverlayEvent); mPll.OverlayEvent = NULL; }
       return;
     }
 
@@ -911,7 +946,9 @@ OnRegulator (
     }
   }
 
-  gBS->CloseEvent (Event);
+  mPll.Done = TRUE;
+  if (mPll.Event != NULL) { gBS->CloseEvent (mPll.Event); mPll.Event = NULL; }
+  if (mPll.OverlayEvent != NULL) { gBS->CloseEvent (mPll.OverlayEvent); mPll.OverlayEvent = NULL; }
   for (Index = 0; Index < CPUPLL_DOMAINS; Index++) {
     PreparePll (Index);
   }
@@ -948,9 +985,12 @@ Sun60iCpuPllDxeEntryPoint (
     return EFI_NOT_FOUND;
   }
 
+  mPll.FdtStructSize = Fdt32ToCpu (((CONST FDT_HEADER *)mPll.Fdt)->SizeDtStruct);
+
   mPll.Base             = (UINTN)Base;
   mPll.Handoff.Revision = CPU_PERF_HANDOFF_REVISION;
   mPll.Handoff.Sample   = Sample;
-  mPll.Event = EfiCreateProtocolNotifyEvent (&gFdtRegulatorProtocolGuid, TPL_CALLBACK, OnRegulator, NULL, &Registration);
-  return (mPll.Event != NULL) ? EFI_SUCCESS : EFI_OUT_OF_RESOURCES;
+  mPll.Event        = EfiCreateProtocolNotifyEvent (&gFdtRegulatorProtocolGuid, TPL_CALLBACK, OnRegulator, NULL, &Registration);
+  mPll.OverlayEvent = EfiCreateProtocolNotifyEvent (&gFdtOverlaysReadyProtocolGuid, TPL_CALLBACK, OnRegulator, NULL, &Registration);
+  return ((mPll.Event != NULL) && (mPll.OverlayEvent != NULL)) ? EFI_SUCCESS : EFI_OUT_OF_RESOURCES;
 }
