@@ -36,9 +36,12 @@ EGON_STAMP = 0x5F0A6C39
 # pins (PB8/PB9 func4) and no TWI pins ("[pmu]: bus read error" ->
 # "POWER SETTING ERROR!"); the board's values are in BOOT0
 # (Cubie A7Z: UART0 PB9/PB10 func2, S_TWI PL0/PL1 func2).
-# 0x2f8 is the commit id string, 0x340 the "dram1.0/DRAM.ext" tag: not copied.
+# 0x2f8 is the commit id string; 0x340..0xb00 is the optional "dram1.0/DRAM.ext"
+# multi-DRAM table used by boards such as Radxa Cubie A7A (select_mode != 0).
 PRIVATE_HEAD = slice(0x30, 0x2F8)
 PRIVATE_HEAD_EXT = slice(0x300, 0x340)
+DRAM_EXT_MAGIC = b"dram1.0\x00DRAM.ext"
+DRAM_EXT = slice(0x340, 0xB00)
 
 MONITOR_BASE = 0x48000000
 FD_BASE = 0x4A000000
@@ -118,6 +121,12 @@ def prepare_fes1(fes1: bytes, boot0: bytes) -> tuple[bytes, int]:
               f"({fes1[0x2F8:0x302]!r} vs {boot0[0x2F8:0x302]!r})", file=sys.stderr)
     out[PRIVATE_HEAD] = boot0[PRIVATE_HEAD]
     out[PRIVATE_HEAD_EXT] = boot0[PRIVATE_HEAD_EXT]
+    fes1_entry = ((struct.unpack_from("<I", fes1, 0)[0] & 0xFFFFFF) + 2) * 4
+    boot0_entry = ((struct.unpack_from("<I", boot0, 0)[0] & 0xFFFFFF) + 2) * 4
+    if (fes1_entry >= DRAM_EXT.stop and boot0_entry >= DRAM_EXT.stop
+            and fes1[0x340:0x350] == DRAM_EXT_MAGIC
+            and boot0[0x340:0x350] == DRAM_EXT_MAGIC):
+        out[DRAM_EXT] = boot0[DRAM_EXT]
     length = struct.unpack_from("<I", out, 0x10)[0]
     if length > len(out):
         out += bytes(length - len(out))
@@ -289,15 +298,16 @@ def main() -> int:
         # them set FES1 trains DRAM and then never answers FEL again.
         steps.append(("fes1", "; ".join(f"{x} write32 {RTC_GP_DATA + 4 * n:#x} 0" for n in (3, 7))))
         steps.append(("fes1", f"{x} write {fes1_addr:#x} {remote}/fes1.bin"))
-        if fes1_wd:
-            steps.append(("fes1", "; ".join(watchdog_cmds(x, 16))))
         # `xfel exec` returns at once; FEL answers again only when FES1 returns
         # (DRAM training takes ~14 s on Cubie A7Z). Wait for FES1's own
         # "init dram ok" on the console, then ask FEL once: a FEL request sent
         # while FES1 runs is left half done, and BROM's USB never answers again.
         restart = f"{x} write32 {WDT0_BASE + 0x0C:#x} {0xA57 << 1 | 1:#x}; "
+        # Armed in the same command that starts FES1: with a step of its own, a slow
+        # ssh in between used up the time and the reset came in the DRAM training.
+        arm = "; ".join(watchdog_cmds(x, 16)) + "; " if fes1_wd else ""
         wait = (f"exec 3< <(timeout {args.fes1_timeout} ncat --recv-only {args.console} </dev/null 2>/dev/null); "
-                f"{x} exec {fes1_addr:#x}; "
+                f"{arm}{x} exec {fes1_addr:#x}; "
                 "grep -a -m1 -q 'init dram ok' <&3; ok=$?; kill $! 2>/dev/null; exec 3<&-; "
                 "[ $ok -eq 0 ] || { echo 'FES1 did not finish DRAM init' >&2; exit 1; }; "
                 f"{x} version >/dev/null || {{ echo 'FES1 did not return' >&2; exit 1; }}; "
