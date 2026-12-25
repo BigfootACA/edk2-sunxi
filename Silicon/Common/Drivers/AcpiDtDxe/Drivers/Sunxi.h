@@ -202,3 +202,17 @@ SunxiDmaChannelFor (
   IN  UINT32  Request,
   OUT UINT16  *Channel
   );
+
+//
+// Hand one channel of DMA0 to the driver of a single device: Window gets its
+// 0x40 bytes of registers. Independent of \_SB.DMA0 and the CSRT, which never
+// get a channel from SUNXI_DMA_CHANNEL_AUDIO up.
+//
+#define SUNXI_DMA_CHANNEL_AUDIO    5
+#define SUNXI_DMA_CHANNEL_WINDOW   0x40
+EFI_STATUS
+SunxiDmaHandOffChannel (
+  IN  CONST VOID  *Fdt,
+  IN  UINT32      Channel,
+  OUT UINT64      *Window
+  );

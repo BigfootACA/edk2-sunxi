@@ -11,7 +11,9 @@
 
 #include <Library/FdtDeviceLib.h>
 #include <Library/IoLib.h>
+#include <Library/MemoryAllocationLib.h>
 #include <Library/PrintLib.h>
+#include <Library/UefiBootServicesTableLib.h>
 #include "Sunxi.h"
 
 #define TWI_HID   "RADXA110"
@@ -20,6 +22,9 @@
 #define TCPC_COMPATIBLE       "etek,et7304"
 #define TCPC_CAPABILITY_UUID  "6b856e62-40f4-4688-bd46-5e888a2260de"
 #define PEK_HID   "RADXA501"
+#define GT911_HID             "RADXA630"
+#define GT911_COMPATIBLE      "goodix,gt911"
+#define GT9271_COMPATIBLE     "goodix,gt9271"
 
 #define TWI_DEFAULT_BUS_HZ  100000
 #define PMIC_MAX_RAILS      48
@@ -602,7 +607,7 @@ TcpcVbusSwitch (
 // (<&pinctrl bank pin flags>, controller-local pin bank * 32 + pin).
 // vbus-supply, when it is an active-high regulator-fixed with a gpio, adds
 // that pin as GpioIo OutputOnly: sunxi_usb_typec drives it to source VBUS
-// (A7Z: PL2 -> SGM2576 load switch on the J4 receptacle).
+// (a load switch between the 5 V rail and the receptacle).
 // sunxi,usb-device-role-locked = 0 (sunxi_usb_typec requires the property):
 // the DWC3 behind the port is a URS dual-role controller (RADXA301) that takes
 // its role from this connector, and kd uses KDCOM, so the client runs the
@@ -666,6 +671,161 @@ TcpcAdd (
 }
 
 STATIC
+FDT_I2C_BUS_PROTOCOL *
+TwiFindI2cBus (
+  IN CONST VOID  *Fdt,
+  IN INT32       TwiNode
+  )
+{
+  EFI_HANDLE            *Handles = NULL;
+  UINTN                 Count = 0;
+  UINTN                 Index;
+  CHAR8                 TargetPath[128];
+  FDT_I2C_BUS_PROTOCOL  *Found = NULL;
+
+  if (FdtGetPath ((VOID *)Fdt, TwiNode, TargetPath, sizeof (TargetPath)) != 0) {
+    return NULL;
+  }
+
+  if (EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gFdtI2cBusProtocolGuid, NULL, &Count, &Handles))) {
+    return NULL;
+  }
+
+  for (Index = 0; Index < Count; Index++) {
+    FDT_I2C_BUS_PROTOCOL  *Bus = NULL;
+    if (!EFI_ERROR (gBS->HandleProtocol (Handles[Index], &gFdtI2cBusProtocolGuid, (VOID **)&Bus)) &&
+        (Bus != NULL) && (Bus->Path != NULL) && (AsciiStrCmp (Bus->Path, TargetPath) == 0))
+    {
+      Found = Bus;
+      break;
+    }
+  }
+
+  FreePool (Handles);
+  return Found;
+}
+
+//
+// Goodix GT911 capacitive touch controller on a panel TWI (RADXA630,
+// sunxi_gt911_touch): probed live on the I2C bus (reg 0x8140 Product ID) so
+// absent panels never publish a ghost ACPI device.
+//
+STATIC
+VOID
+Gt911Add (
+  IN OUT AML_BUFFER          *TwiDevice,
+  IN     CONST ACPI_CONTEXT  *Context,
+  IN     INT32               TwiNode,
+  IN     INT32               Touch,
+  IN     CONST CHAR8         *TwiPath,
+  IN     UINT32              BusHz
+  )
+{
+  AML_BUFFER            Device, Resources, Extra;
+  CONST VOID            *Fdt = Context->Fdt;
+  FDT_I2C_BUS_PROTOCOL  *Bus;
+  CONST UINT32          *Cells;
+  CONST CHAR8           *IrqPath, *RstPath = NULL;
+  UINT64                Address, SizeX = 800, SizeY = 1280;
+  UINT16                ProbeAddrs[2];
+  UINT16                ActiveAddr = 0;
+  UINT8                 RegId[2] = { 0x81, 0x40 };
+  UINT8                 Pid[4] = { 0 };
+  INT32                 Length, Target;
+  UINT32                IrqPin, RstPin = 0;
+  UINTN                 Count = 0;
+
+  if (EFI_ERROR (AcpiDtGetInteger (Fdt, Touch, "reg", &Address)) || (Address > 0x7F)) {
+    return;
+  }
+
+  Bus = TwiFindI2cBus (Fdt, TwiNode);
+  if (Bus == NULL) {
+    DEBUG ((DEBUG_INFO, "%a: %a I2C bus not ready; TCH0 not published\n", __func__, TwiPath));
+    return;
+  }
+
+  ProbeAddrs[0] = (UINT16)Address;
+  ProbeAddrs[1] = (Address == 0x14) ? 0x5D : 0x14;
+  for (UINTN I = 0; I < 2; I++) {
+    if (!EFI_ERROR (Bus->Transfer (Bus, ProbeAddrs[I], RegId, sizeof (RegId), Pid, sizeof (Pid)))) {
+      ActiveAddr = ProbeAddrs[I];
+      break;
+    }
+  }
+
+  if (ActiveAddr == 0) {
+    DEBUG ((DEBUG_INFO, "%a: no GT911 touch on %a (0x%02x/0x%02x); TCH0 not published\n",
+      __func__, TwiPath, ProbeAddrs[0], ProbeAddrs[1]));
+    return;
+  }
+
+  Cells = fdt_getprop (Fdt, Touch, "irq-gpios", &Length);
+  if ((Cells == NULL) || (Length < (INT32)(4 * sizeof (UINT32)))) {
+    DEBUG ((DEBUG_WARN, "%a: %a has no irq-gpios; TCH0 not published\n", __func__, fdt_get_name (Fdt, Touch, NULL)));
+    return;
+  }
+
+  Target  = AcpiDtNodeByPhandle (Fdt, fdt32_to_cpu (Cells[0]));
+  IrqPath = (Target >= 0) ? AcpiNamespaceLookup (Context->Namespace, Target) : NULL;
+  IrqPin  = fdt32_to_cpu (Cells[1]) * 32 + fdt32_to_cpu (Cells[2]);
+  if ((IrqPath == NULL) || (IrqPin > MAX_UINT16)) {
+    DEBUG ((DEBUG_WARN, "%a: irq-gpios controller not published; TCH0 not published\n", __func__));
+    return;
+  }
+
+  Cells = fdt_getprop (Fdt, Touch, "reset-gpios", &Length);
+  if ((Cells != NULL) && (Length >= (INT32)(4 * sizeof (UINT32)))) {
+    Target  = AcpiDtNodeByPhandle (Fdt, fdt32_to_cpu (Cells[0]));
+    RstPath = (Target >= 0) ? AcpiNamespaceLookup (Context->Namespace, Target) : NULL;
+    RstPin  = fdt32_to_cpu (Cells[1]) * 32 + fdt32_to_cpu (Cells[2]);
+    if (RstPin > MAX_UINT16) {
+      RstPath = NULL;
+    }
+  }
+
+  (VOID)AcpiDtGetInteger (Fdt, Touch, "touchscreen-size-x", &SizeX);
+  (VOID)AcpiDtGetInteger (Fdt, Touch, "touchscreen-size-y", &SizeY);
+
+  AmlBufferInit (&Resources);
+  AmlGenRdI2cSerialBus (&Resources, ActiveAddr, BusHz, TwiPath);
+  AmlGenRdGpioInt (
+    &Resources,
+    (UINT16)IrqPin,
+    AML_RD_GPIO_INT_EDGE | AML_RD_GPIO_INT_ACTIVE_BOTH,
+    0,
+    IrqPath,
+    NULL,
+    0
+    );
+  if (RstPath != NULL) {
+    AmlGenRdGpioOutput (&Resources, (UINT16)RstPin, RstPath);
+  }
+
+  AmlBufferInit (&Extra);
+  SunxiDsdAddCommon (&Extra, &Count, Fdt);
+  SunxiDsdAddInteger (&Extra, &Count, "touchscreen-size-x", SizeX);
+  SunxiDsdAddInteger (&Extra, &Count, "touchscreen-size-y", SizeY);
+
+  AmlBufferInit (&Device);
+  AmlGenNameString8 (&Device, "_HID", GT911_HID);
+  AmlGenNameInteger (&Device, "_UID", 0);
+  AmlGenCurrentResources (&Device, &Resources);
+  DsdtAddDevicePropertiesEx (&Device, Fdt, Touch, &Extra, Count);
+  AmlGenDevice (TwiDevice, "TCH0", &Device);
+  DEBUG ((DEBUG_INFO, "%a: %a.TCH0 is %a at 0x%02x (PID=\"%c%c%c%c\"), irq %a pin %u, %lux%lu\n",
+    __func__, TwiPath, GT911_HID, ActiveAddr,
+    (Pid[0] >= 0x20 && Pid[0] < 0x7F) ? Pid[0] : '.',
+    (Pid[1] >= 0x20 && Pid[1] < 0x7F) ? Pid[1] : '.',
+    (Pid[2] >= 0x20 && Pid[2] < 0x7F) ? Pid[2] : '.',
+    (Pid[3] >= 0x20 && Pid[3] < 0x7F) ? Pid[3] : '.',
+    IrqPath, IrqPin, SizeX, SizeY));
+  AmlBufferFree (&Device);
+  AmlBufferFree (&Extra);
+  AmlBufferFree (&Resources);
+}
+
+STATIC
 VOID
 TwiAdd (
   IN OUT AML_BUFFER          *Scope,
@@ -723,6 +883,10 @@ TwiAdd (
       HavePmic = TRUE;
     } else if (AcpiDtIsCompatible (Fdt, Child, TCPC_COMPATIBLE) && AcpiDtIsEnabled (Fdt, Child)) {
       TcpcAdd (&Device, Context, Child, Path, (UINT32)BusHz);
+    } else if ((AcpiDtIsCompatible (Fdt, Child, GT911_COMPATIBLE) ||
+                AcpiDtIsCompatible (Fdt, Child, GT9271_COMPATIBLE)) &&
+               AcpiDtIsEnabled (Fdt, Child)) {
+      Gt911Add (&Device, Context, Node, Child, Path, (UINT32)BusHz);
     }
   }
 

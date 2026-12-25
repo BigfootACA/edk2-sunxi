@@ -28,6 +28,7 @@ STATIC CONST ACPI_DRIVER  *CONST  mAcpiDrivers[] = {
   &gAcpiDriverSunxiWlan,
   &gAcpiDriverSunxiUsbHost,
   &gAcpiDriverSunxiPcie,
+  &gAcpiDriverSunxiGmac,
   &gAcpiDriverSunxiThs,
   &gAcpiDriverSunxiNsi,
   &gAcpiDriverSunxiPwm,
@@ -39,6 +40,7 @@ STATIC CONST ACPI_DRIVER  *CONST  mAcpiDrivers[] = {
   &gAcpiDriverSunxiG2d,
   &gAcpiDriverSunxiVe2,         // ahead of the VE: "allwinner,sunxi-cedar-ve" matches "-ve2" too
   &gAcpiDriverSunxiVe,
+  &gAcpiDriverSunxiVin,         // camera VIN/CSI (after GPIO, TWI, IOMMU)
   &gAcpiDriverSunxiCe,          // after the VE: "allwinner,sunxi-ce" matches "-cedar-ve*" too
   &gAcpiDriverSunxiDeinterlacer,
   &gAcpiDriverSunxiNpu,

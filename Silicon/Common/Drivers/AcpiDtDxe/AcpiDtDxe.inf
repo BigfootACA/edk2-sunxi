@@ -54,6 +54,7 @@
   Drivers/SunxiDeinterlacer.c
   Drivers/SunxiNpu.c
   Drivers/SunxiVe2.c
+  Drivers/SunxiVin.c
   Drivers/SunxiCe.c
   Drivers/SunxiDma.c
   Drivers/SunxiIr.c
@@ -69,6 +70,7 @@
   Drivers/Ufs.c
   Drivers/SunxiUsbHost.c
   Drivers/SunxiPcie.c
+  Drivers/SunxiGmac.c
   Drivers/Usb.c
   Drivers/SunxiKdMusb.c
   Lib/AcpiDt.c
@@ -121,6 +123,7 @@
   gDisplayHandoffProtocolGuid                   ## SOMETIMES_CONSUMES
   gCpuPerfHandoffProtocolGuid                   ## SOMETIMES_CONSUMES
   gFdtRegulatorProtocolGuid                     ## SOMETIMES_CONSUMES
+  gFdtI2cBusProtocolGuid                        ## SOMETIMES_CONSUMES
   gOpteeRawFsAreaProtocolGuid                   ## SOMETIMES_CONSUMES
   gEfiUfsDeviceConfigProtocolGuid               ## SOMETIMES_CONSUMES
   gEdkiiUfsHostControllerProtocolGuid           ## SOMETIMES_CONSUMES
