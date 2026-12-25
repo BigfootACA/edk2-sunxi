@@ -25,6 +25,8 @@ GenerateGtdt (
   )
 {
   EFI_ACPI_6_5_GENERIC_TIMER_DESCRIPTION_TABLE *Gtdt;
+  // Measured on the A733: the timers wake a CPU from the PSCI power-down states,
+  // whatever local-timer-stop in the tree says.
   CONST UINT32 AlwaysOn = EFI_ACPI_6_5_GTDT_TIMER_FLAG_ALWAYS_ON_CAPABILITY;
   CONST ACPI_TIMER *Timer = Context->Timer;
   if (!Timer || !Timer->Found) {

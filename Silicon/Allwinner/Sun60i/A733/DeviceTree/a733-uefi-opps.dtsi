@@ -89,4 +89,7 @@
 		 <&ccu CLK_PLL_PERI0_200M>;
 	clock-names = "peri1", "peri2", "peri3", "peri4", "peri5";
 	edk2,transition-parent = <2>;
+	/* PLL_GPU0 takes REF_PLL, which is 24 MHz with any crystal. The CPU
+	 * PLLs take the crystal (26 MHz on some boards). */
+	edk2,pll-reference-hz = <24000000>;
 };

@@ -66,10 +66,9 @@ GpuDvfsRead (
 
   ZeroMem (Data, sizeof (*Data));
   if (EFI_ERROR (gBS->LocateProtocol (&gCpuPerfHandoffProtocolGuid, NULL, (VOID **)&Handoff)) ||
-      (Handoff->Revision != CPU_PERF_HANDOFF_REVISION) || (Handoff->VfBin[0] == '\0') ||
-      ((Handoff->ReferenceHz != 24000000) && (Handoff->ReferenceHz != 26000000)))
+      (Handoff->Revision != CPU_PERF_HANDOFF_REVISION) || (Handoff->VfBin[0] == '\0'))
   {
-    DEBUG ((DEBUG_INFO, "%a: no verified bin / reference; no GPU DVFS data\n", __func__));
+    DEBUG ((DEBUG_INFO, "%a: no verified bin; no GPU DVFS data\n", __func__));
     return FALSE;
   }
 
@@ -134,7 +133,6 @@ GpuDvfsRead (
     if (Data->Microvolts[Slot] < Data->Microvolts[Slot - 1]) return FALSE;
   }
 
-  Data->ReferenceHz = Handoff->ReferenceHz;
   return Data->OppCount != 0;
 }
 
@@ -214,8 +212,28 @@ SunxiGpuDvfsAddProperties (
   AML_BUFFER Khz, Uv;
   UINT32 BootUv;
   UINTN Index;
+  CONST VOID *Live;
+  UINT64 Reference;
+  INT32 Gpu;
 
   if (!GpuDvfsRead (Context->Fdt, &Data)) return;
+
+  //
+  // The input of the GPU's own PLL. Not the CPU handoff's reference: the CPU
+  // PLLs may run from another clock.
+  //
+  Live = FdtHelperGetHobFdt ();
+  Gpu  = AcpiDtFindCompatible (Live, GPU_DVFS_COMPATIBLE);
+  if ((Gpu < 0) ||
+      EFI_ERROR (AcpiDtGetInteger (Live, FdtNodeOffsetByPhandle (Live, GpuDvfsPhandle (Live, Gpu, "operating-points-v2")),
+                   "edk2,pll-reference-hz", &Reference)) ||
+      (Reference == 0) || (Reference > MAX_UINT32))
+  {
+    DEBUG ((DEBUG_WARN, "%a: no GPU PLL reference; no GPU DVFS data\n", __func__));
+    return;
+  }
+
+  Data.ReferenceHz = (UINT32)Reference;
 
   BootUv    = 0;
   Regulator = FdtDeviceFindProvider (FdtHelperGetHobFdt (), &gFdtRegulatorProtocolGuid, Data.RailPhandle);

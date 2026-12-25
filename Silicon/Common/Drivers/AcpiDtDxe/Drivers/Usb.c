@@ -84,6 +84,7 @@ typedef struct {
 
 STATIC USB_DEBUG_PORT  mUsbPorts[USB_MAX];
 STATIC UINTN           mUsbCount;
+STATIC UINTN           mHostCount;
 
 STATIC
 VOID
@@ -193,6 +194,7 @@ UsbBuildOemData (
 //
 #define USB_URS_HID  "RADXA301"
 #define USB_URS_CID  "PNP0CA1"
+#define USB_XHCI_HID "PNP0D10"
 
 STATIC
 VOID
@@ -269,6 +271,46 @@ UsbBegin (
   )
 {
   mUsbCount = 0;
+  mHostCount = 0;
+}
+
+STATIC
+VOID
+UsbAddHost (
+  IN OUT AML_BUFFER          *Scope,
+  IN     CONST ACPI_CONTEXT  *Context,
+  IN     INT32               Node
+  )
+{
+  AML_BUFFER  Device, Resources;
+  CHAR8       Name[5];
+
+  if (!DsdtDeviceName (Name, "XHC", "XH", mHostCount)) {
+    DEBUG ((DEBUG_ERROR, "%a: host controller %u has no four-character name\n", __func__, (UINT32)mHostCount));
+    return;
+  }
+
+  AmlBufferInit (&Resources);
+  if (EFI_ERROR (DsdtAddRegisters (&Resources, Context->Fdt, Node)) ||
+      EFI_ERROR (DsdtAddInterrupts (&Resources, Context->Fdt, Node)))
+  {
+    DEBUG ((DEBUG_ERROR, "%a: %a lacks reg or interrupts; not published\n", __func__, fdt_get_name (Context->Fdt, Node, NULL)));
+    AmlBufferFree (&Resources);
+    return;
+  }
+
+  AmlBufferInit (&Device);
+  AmlGenNameString8 (&Device, "_HID", USB_XHCI_HID);
+  AmlGenNameInteger (&Device, "_UID", mHostCount);
+  DsdtAddCoherency (&Device, Context->Fdt, Node);
+  AmlGenCurrentResources (&Device, &Resources);
+  DsdtAddTreePath (&Device, Context->Fdt, Node);
+  AmlGenDevice (Scope, Name, &Device);
+  AcpiNamespaceRecord (Context->Namespace, Node, DSDT_SYSTEM_BUS, Name);
+  DEBUG ((DEBUG_INFO, "%a: %a is %a (%a, host-only)\n", __func__, fdt_get_name (Context->Fdt, Node, NULL), Name, USB_XHCI_HID));
+  AmlBufferFree (&Device);
+  AmlBufferFree (&Resources);
+  mHostCount++;
 }
 
 STATIC
@@ -286,7 +328,7 @@ UsbAdd (
 
   Mode = fdt_getprop (Context->Fdt, Node, "dr_mode", NULL);
   if ((Mode != NULL) && (AsciiStrCmp (Mode, "host") == 0)) {
-    DEBUG ((DEBUG_INFO, "%a: %a is host-only; not a debug port\n", __func__, fdt_get_name (Context->Fdt, Node, NULL)));
+    UsbAddHost (Scope, Context, Node);
     return;
   }
 

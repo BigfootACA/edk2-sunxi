@@ -109,7 +109,7 @@ DsdtAddUsbCPld (
 //
 // TRUE when a usb-role-switch controller's OF graph (port/endpoint
 // remote-endpoint) reaches a node with a "usb-c-connector" child: its owner,
-// e.g. the A7Z ET7304 (ports/port@0/endpoint@0 <-> xhci2 port/endpoint@0).
+// e.g. a Type-C port controller (ports/port@0/endpoint@0 <-> xhci2 port/endpoint@0).
 //
 BOOLEAN
 DsdtRoleSwitchHasUsbC (

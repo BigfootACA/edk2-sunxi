@@ -21,7 +21,6 @@
 #define PCK_PPU_STRIDE        0x1000    // PPU of PCK domain n at PCK base + n * 0x1000 (SunxiVe2.c: VE_ENC = 3 at 0x3000)
 #define PCK_PPU_PWSR          0x0008
 #define PCK_PPU_PWSR_ON       0x8
-#define PCK_DOMAIN_MAX        15
 
 STATIC
 BOOLEAN
@@ -52,7 +51,8 @@ BOOLEAN
 NsiPortPowered (
   IN CONST VOID  *Fdt,
   IN INT32       Port,
-  IN UINTN       Pck
+  IN UINTN       Pck,
+  IN UINT64      PckSize
   )
 {
   INT32         Length;
@@ -69,12 +69,14 @@ NsiPortPowered (
   }
 
   Index = fdt32_to_cpu (Domain[1]);
-  if (Index > PCK_DOMAIN_MAX) {
+  if ((UINT64)Index * PCK_PPU_STRIDE + PCK_PPU_PWSR + sizeof (UINT32) > PckSize) {
     return FALSE;
   }
 
   return (MmioRead32 (Pck + Index * PCK_PPU_STRIDE + PCK_PPU_PWSR) & 0xF) == PCK_PPU_PWSR_ON;
 }
+
+STATIC INT32  mNsiNode = -1;
 
 STATIC
 VOID
@@ -85,14 +87,32 @@ NsiAdd (
   IN     UINTN               Index
   )
 {
+  if (Index == 0) {
+    mNsiNode = Node;
+  }
+}
+
+//
+// After every device: some drivers (video engines, camera) turn their domain
+// on only when they add their device, which may be after this node.
+//
+STATIC
+VOID
+NsiEnd (
+  IN OUT AML_BUFFER          *Scope,
+  IN     CONST ACPI_CONTEXT  *Context,
+  IN     UINTN               Count
+  )
+{
   CONST VOID  *Fdt = Context->Fdt;
-  UINT64      Base, Size, PckReg, PckSize;
+  UINT64      Base, Size, PckReg, PckSize = 0;
   UINTN       Pck = 0;
+  INT32       Node = mNsiNode;
   INT32       Port, PckNode;
-  UINT32      Id, Mode, Pri, Select, Applied = 0, Skipped = 0;
+  UINT32      Id, Mode, Pri, Select, Before, Applied = 0, Skipped = 0;
   UINTN       Iag;
 
-  if (Index != 0) {
+  if (Node < 0) {
     return;
   }
 
@@ -102,9 +122,7 @@ NsiAdd (
   }
 
   PckNode = AcpiDtFindCompatible (Fdt, "allwinner,sun60iw2-pck");
-  if ((PckNode >= 0) && !EFI_ERROR (AcpiDtGetReg (Fdt, PckNode, 0, &PckReg, &PckSize)) &&
-      (PckSize >= (PCK_DOMAIN_MAX + 1) * PCK_PPU_STRIDE))
-  {
+  if ((PckNode >= 0) && !EFI_ERROR (AcpiDtGetReg (Fdt, PckNode, 0, &PckReg, &PckSize))) {
     Pck = (UINTN)PckReg;
   }
 
@@ -122,13 +140,14 @@ NsiAdd (
       continue;
     }
 
-    if (!NsiPortPowered (Fdt, Port, Pck)) {
+    if (!NsiPortPowered (Fdt, Port, Pck, PckSize)) {
       Skipped++;
       DEBUG ((DEBUG_INFO, "%a: %a (port %u): domain off, not touched\n", __func__, fdt_get_name (Fdt, Port, NULL), Id));
       continue;
     }
 
-    Iag = (UINTN)Base + Id * NSI_IAG_STRIDE;
+    Iag    = (UINTN)Base + Id * NSI_IAG_STRIDE;
+    Before = MmioRead32 (Iag + NSI_IAG_PRI_CFG);
     if (NsiReadU32 (Fdt, Port, "mode", &Mode)) {
       MmioAndThenOr32 (Iag + NSI_IAG_MODE, ~(UINT32)0x3, Mode & 0x3);
     }
@@ -142,8 +161,8 @@ NsiAdd (
     }
 
     Applied++;
-    DEBUG ((DEBUG_INFO, "%a: %a (port %u): MODE %08x PRI %08x IO %08x\n", __func__, fdt_get_name (Fdt, Port, NULL), Id,
-      MmioRead32 (Iag + NSI_IAG_MODE), MmioRead32 (Iag + NSI_IAG_PRI_CFG), MmioRead32 (Iag + NSI_IAG_IO_CFG)));
+    DEBUG ((DEBUG_INFO, "%a: %a (port %u): PRI %08x -> %08x, MODE %08x IO %08x\n", __func__, fdt_get_name (Fdt, Port, NULL), Id,
+      Before, MmioRead32 (Iag + NSI_IAG_PRI_CFG), MmioRead32 (Iag + NSI_IAG_MODE), MmioRead32 (Iag + NSI_IAG_IO_CFG)));
   }
 
   DEBUG ((DEBUG_INFO, "%a: NSI QoS applied to %u ports, %u skipped (domain off)\n", __func__, Applied, Skipped));
@@ -157,5 +176,6 @@ STATIC CONST CHAR8 *CONST  mNsiCompatible[] = {
 CONST ACPI_DRIVER  gAcpiDriverSunxiNsi = {
   .Name       = "sunxi NSI QoS",
   .Compatible = mNsiCompatible,
-  .Add        = NsiAdd
+  .Add        = NsiAdd,
+  .End        = NsiEnd
 };

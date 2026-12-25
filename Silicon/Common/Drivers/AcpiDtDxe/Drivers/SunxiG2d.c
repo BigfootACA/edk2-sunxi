@@ -131,8 +131,8 @@ G2dAdd (
   AmlGenNameInteger (&Device, "_UID", 0);
   //
   // Not cache coherent: without _CCA 0 Windows hands sunxi_g2d cached
-  // common buffers, and the engine reads stale source data (seen on the
-  // A7Z: every job returned the previous job's input).
+  // common buffers, and the engine reads stale source data (seen:
+  // every job returned the previous job's input).
   //
   AmlGenNameInteger (&Device, "_CCA", 0);
   AmlGenCurrentResources (&Device, &Resources);

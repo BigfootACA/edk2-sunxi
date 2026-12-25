@@ -54,8 +54,6 @@
 #define   I2S_CLK_GATE         BIT31
 #define   I2S_CLK_SRC_DIV5     (2U << 24)
 
-#define FIXED_DMA_WIDTH_32   2
-
 typedef struct {
   INT32     Node;
   INT32     Codec;        // the HDMI codec node the machine links it to
@@ -339,10 +337,9 @@ I2sPublish (
   I2S_LINK    Link;
   UINT64      Base, Size;
   UINT32      ModuleHz;
-  UINT16      Channel;
   UINTN       Count = 0;
   CHAR8       Name[5];
-  UINT8       FixedDma[6];
+  UINT64      DmaWindow;
   BOOLEAN     Dma = FALSE;
 
   if (!I2sReadLink (Fdt, Node, &Link)) {
@@ -361,15 +358,12 @@ I2sPublish (
 
   AmlBufferInit (&Resources);
   AmlGenRdMemory32Fixed (&Resources, TRUE, (UINT32)Base, (UINT32)Size);
-  if ((Link.TxDrq != MAX_UINT32) && SunxiDmaChannelFor (Link.TxDrq, &Channel)) {
-    // FixedDMA (ACPI 6.5 6.4.2.10): tag 0x55, request line, channel, width
-    FixedDma[0] = 0x55;
-    FixedDma[1] = (UINT8)Link.TxDrq;
-    FixedDma[2] = (UINT8)(Link.TxDrq >> 8);
-    FixedDma[3] = (UINT8)Channel;
-    FixedDma[4] = (UINT8)(Channel >> 8);
-    FixedDma[5] = FIXED_DMA_WIDTH_32;
-    AmlBufferAppend (&Resources, FixedDma, sizeof (FixedDma));
+  //
+  // sunxi_audio runs its DMA channel itself: the channel's registers are the
+  // second memory resource.
+  //
+  if ((Link.TxDrq != MAX_UINT32) && !EFI_ERROR (SunxiDmaHandOffChannel (Fdt, SUNXI_DMA_CHANNEL_AUDIO, &DmaWindow))) {
+    AmlGenRdMemory32Fixed (&Resources, TRUE, (UINT32)DmaWindow, SUNXI_DMA_CHANNEL_WINDOW);
     Dma = TRUE;
   }
 
@@ -382,6 +376,10 @@ I2sPublish (
   SunxiDsdAddInteger (&Extra, &Count, "sunxi,i2s-slot-width", Link.SlotWidth);
   SunxiDsdAddInteger (&Extra, &Count, "sunxi,i2s-mclk-hz", Link.MclkHz);
   SunxiDsdAddInteger (&Extra, &Count, "sunxi,i2s-hdmi-hub", Link.HdmiHub ? 1 : 0);
+  if (Dma) {
+    SunxiDsdAddInteger (&Extra, &Count, "sunxi,i2s-tx-drq", Link.TxDrq);
+  }
+
   if (ModuleHz != 0) {
     SunxiDsdAddInteger (&Extra, &Count, "sunxi,input-clock-hz", ModuleHz);
   }
@@ -399,7 +397,7 @@ I2sPublish (
   DsdtAddDevicePropertiesEx (&Device, Fdt, Node, &Extra, Count);
   AmlGenDevice (Scope, Name, &Device);
   AcpiNamespaceRecord (Context->Namespace, Node, DSDT_SYSTEM_BUS, Name);
-  DEBUG ((DEBUG_INFO, "%a: %a is %a (%a) at 0x%lx/0x%lx, module %u Hz, FixedDMA %a (DRQ %u)\n", __func__, Name,
+  DEBUG ((DEBUG_INFO, "%a: %a is %a (%a) at 0x%lx/0x%lx, module %u Hz, DMA channel %a (DRQ %u)\n", __func__, Name,
     I2S_HID, fdt_get_name (Fdt, Node, NULL), Base, Size, ModuleHz, Dma ? "yes" : "no", Link.TxDrq));
 
   AmlBufferFree (&Device);

@@ -158,18 +158,18 @@ SunxiDmaChannelFor (
 }
 
 /**
-  Clock the controller, take it out of reset and hand the owned channels
+  Clock the controller, take it out of reset and hand the channels in Mask
   over: stopped, interrupts masked and clear, non-secure, routed to the CPU.
 **/
 STATIC
 EFI_STATUS
 DmaHandOff (
   IN CONST VOID  *Fdt,
-  IN UINTN       Base
+  IN UINTN       Base,
+  IN UINT32      Mask
   )
 {
   UINTN   Ccu, Channel;
-  UINT32  Mask = DMA_OWNED_MASK;
 
   if (EFI_ERROR (FindBase (Fdt, "allwinner,sun60iw2-ccu", CCU_DMA0_BGR + 4, &Ccu))) {
     DEBUG ((DEBUG_ERROR, "%a: CCU registers not found\n", __func__));
@@ -221,6 +221,40 @@ DmaHandOff (
   return EFI_SUCCESS;
 }
 
+EFI_STATUS
+SunxiDmaHandOffChannel (
+  IN  CONST VOID  *Fdt,
+  IN  UINT32      Channel,
+  OUT UINT64      *Window
+  )
+{
+  UINTN       Base;
+  EFI_STATUS  Status;
+
+  if ((Channel >= DMA_CHANNELS) || ((DMA_OWNED_MASK & (1U << Channel)) != 0)) {
+    return EFI_INVALID_PARAMETER;
+  }
+
+  //
+  // \_SB.DMA0 claims all of the controller's registers. Windows would refuse
+  // one of two devices with overlapping memory.
+  //
+  if (mDmaPublished) {
+    return EFI_ALREADY_STARTED;
+  }
+
+  Status = FindBase (Fdt, "allwinner,dma-v106", DMA_CH (Channel) + SUNXI_DMA_CHANNEL_WINDOW, &Base);
+  if (!EFI_ERROR (Status)) {
+    Status = DmaHandOff (Fdt, Base, 1U << Channel);
+  }
+
+  if (!EFI_ERROR (Status)) {
+    *Window = Base + DMA_CH (Channel);
+  }
+
+  return Status;
+}
+
 STATIC
 VOID
 DmaAdd (
@@ -253,7 +287,7 @@ DmaAdd (
     return;
   }
 
-  if (EFI_ERROR (DmaHandOff (Fdt, (UINTN)Base))) {
+  if (EFI_ERROR (DmaHandOff (Fdt, (UINTN)Base, DMA_OWNED_MASK))) {
     DEBUG ((DEBUG_ERROR, "%a: DMA0 and CSRT not published\n", __func__));
     return;
   }
