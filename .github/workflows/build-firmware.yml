@@ -36,11 +36,14 @@ jobs:
         board:
           - radxa-cubie-a7z
           - radxa-cm-a7
+          - radxa-cubie-a7a
         target: ${{ fromJSON((inputs.target || 'all') == 'all' && '["RELEASE","DEBUG"]' || format('["{0}"]', inputs.target)) }}
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # the firmware version counts the commits
 
       - name: Initialize edk2 and OP-TEE submodules
         run: |

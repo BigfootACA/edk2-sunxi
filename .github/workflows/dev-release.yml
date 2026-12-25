@@ -52,6 +52,18 @@ jobs:
           name: firmware-radxa-cm-a7-DEBUG
           path: staging/radxa-cm-a7/DEBUG
 
+      - name: Download Cubie A7A RELEASE firmware
+        uses: actions/download-artifact@v4
+        with:
+          name: firmware-radxa-cubie-a7a-RELEASE
+          path: staging/radxa-cubie-a7a/RELEASE
+
+      - name: Download Cubie A7A DEBUG firmware
+        uses: actions/download-artifact@v4
+        with:
+          name: firmware-radxa-cubie-a7a-DEBUG
+          path: staging/radxa-cubie-a7a/DEBUG
+
       - name: Package 7z bundles and publish rolling dev prerelease
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

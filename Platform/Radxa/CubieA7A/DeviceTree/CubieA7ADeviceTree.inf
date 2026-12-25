@@ -1,0 +1,25 @@
+## @file
+#  Firmware device tree of the Radxa Cubie A7A: vendor BSP tree plus the
+#  common UEFI additions and the SMBIOS tables (/smbios), placed at FD
+#  offset SUNXI_DTB_OFFSET by the FDF.
+#
+#  Copyright (c) 2026, edk2-sunxi contributors. All rights reserved.<BR>
+#  SPDX-License-Identifier: GPL-2.0-or-later
+##
+
+[Defines]
+  INF_VERSION                    = 1.30
+  BASE_NAME                      = CubieA7ADeviceTree
+  FILE_GUID                      = 03453670-4393-46b5-92c7-e30d7f6ded1a
+  MODULE_TYPE                    = USER_DEFINED
+  VERSION_STRING                 = 1.0
+
+[Sources]
+  radxa-cubie-a7a-uefi.dts
+
+[Packages]
+  MdePkg/MdePkg.dec
+  Platform/Common/PlatformCommonPkg.dec
+  devicetree/vendor/VendorDeviceTree.dec
+  Silicon/Allwinner/AllwinnerPkg.dec
+  Silicon/Common/CommonPkg.dec
