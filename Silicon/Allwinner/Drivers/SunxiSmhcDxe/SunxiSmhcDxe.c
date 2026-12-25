@@ -158,6 +158,7 @@ typedef struct {
   BOOLEAN                   HaveCd;
   FDT_DEVICE_GPIO           Cd;
   FDT_REGULATOR_PROTOCOL    *Vmmc;
+  BOOLEAN                   VmmcAlwaysOn;    // DT regulator-always-on: never switch it off
   BOOLEAN                   Io18;            // IO switched to 1.8 V
   BOOLEAN                   LowPower;        // DT sunxi-power-save-mode: gate the clock when idle
   UINT16                    LastCmdIndex;
@@ -227,7 +228,9 @@ ResetFifo (
 
 /**
   Latch CLKCR into the card clock domain ("update clock" command). During
-  the CMD11 sequence the command carries the voltage-switch flag.
+  the CMD11 sequence the command carries the voltage-switch flag, and RINT is
+  left alone: the card can end the switch before this returns, and clearing
+  COMMAND_DONE here would lose that.
 **/
 STATIC
 EFI_STATUS
@@ -244,7 +247,10 @@ UpdateClock (
     CMD_START | CMD_UPCLK_ONLY | CMD_WAIT_PRE_OVER | (VoltageSwitch ? CMD_VOLTAGE_SWITCH : 0)
     );
   Status = WaitClear (Smhc, SMHC_CMDR, CMD_START, 250000);
-  MmioWrite32 (Smhc->Base + SMHC_RINT, MmioRead32 (Smhc->Base + SMHC_RINT) & ~RINT_VOLTAGE_DONE);
+  if (!VoltageSwitch) {
+    MmioWrite32 (Smhc->Base + SMHC_RINT, MmioRead32 (Smhc->Base + SMHC_RINT) & ~RINT_VOLTAGE_DONE);
+  }
+
   MmioAnd32 (Smhc->Base + SMHC_CLKCR, ~CLKCR_MASK_DATA0);
   if (EFI_ERROR (Status)) {
     DEBUG ((DEBUG_ERROR, "%a: %a: update clock timeout\n", __func__, Smhc->Path));
@@ -454,7 +460,9 @@ SmhcSetBus (
 }
 
 /**
-  Card power off, IO back to 3.3 V (pinctrl "default"), power on.
+  Card power off, IO back to 3.3 V (pinctrl "default"), power on. A supply
+  the DT marks always-on also feeds other parts of the board (VCC-IO on the
+  A733 boards) and stays on; then only the IO goes back to 3.3 V.
 **/
 STATIC
 EFI_STATUS
@@ -465,7 +473,7 @@ PowerCycleCard (
   EFI_STATUS  Status;
   BOOLEAN     ReleasePins;
 
-  ReleasePins = (Smhc->Vmmc != NULL) &&
+  ReleasePins = (Smhc->Vmmc != NULL) && !Smhc->VmmcAlwaysOn &&
                 (FdtDeviceStringIndex (Smhc->Fdt, Node (Smhc), "pinctrl-names", "power-off") >= 0);
   if (ReleasePins) {
     // A warm reset can leave the card powered through CMD/DAT pull-ups.
@@ -480,7 +488,7 @@ PowerCycleCard (
     }
   }
 
-  if (Smhc->Vmmc != NULL) {
+  if ((Smhc->Vmmc != NULL) && !Smhc->VmmcAlwaysOn) {
     Status = Smhc->Vmmc->Enable (Smhc->Vmmc, FALSE);
     if (EFI_ERROR (Status)) {
       DEBUG ((DEBUG_WARN, "%a: %a: VMMC off: %r\n", __func__, Smhc->Path, Status));
@@ -784,6 +792,44 @@ DmaWait (
 }
 
 /**
+  End a multi-block transfer that failed: the automatic CMD12 is not sent
+  then, and the card stays in the data or receive state, where it takes no
+  other transfer command. After Recover().
+
+  A card that did return to the transfer state does not answer (CMD12 is
+  illegal there); that is fine.
+**/
+STATIC
+VOID
+StopTransfer (
+  IN SMHC  *Smhc
+  )
+{
+  EFI_STATUS  Status;
+  UINT32      Rint;
+
+  Status = WaitClear (Smhc, SMHC_CMDR, CMD_START, CMD_TIMEOUT_US);
+  if (!EFI_ERROR (Status)) {
+    MmioWrite32 (Smhc->Base + SMHC_RINT, 0xFFFFFFFF);
+    MmioWrite32 (Smhc->Base + SMHC_CARG, 0);
+    MmioWrite32 (Smhc->Base + SMHC_CMDR, CMD_START | CMD_STOP_ABORT | CMD_RESP_EXPECT | CMD_CHECK_CRC | 12);
+    Smhc->LastCmdIndex = 12;
+    Status             = WaitRint (Smhc, RINT_CMD_DONE, RINT_CMD_ERRORS, CMD_TIMEOUT_US, &Rint);
+  }
+
+  if (!EFI_ERROR (Status)) {
+    Status = WaitClear (Smhc, SMHC_STATUS, STATUS_CARD_BUSY, BUSY_TIMEOUT_US);
+  }
+
+  DEBUG ((DEBUG_INFO, "%a: %a: CMD12: %r\n", __func__, Smhc->Path, Status));
+  if (EFI_ERROR (Status)) {
+    Recover (Smhc);
+  } else {
+    MmioWrite32 (Smhc->Base + SMHC_RINT, 0xFFFFFFFF);
+  }
+}
+
+/**
   One command, with its data phase through the IDMAC or PIO'd through the
   FIFO.
 **/
@@ -1004,6 +1050,10 @@ Fail:
   }
 
   Recover (Smhc);
+  if ((Cmd->CommandIndex == 18) || (Cmd->CommandIndex == 25)) {
+    StopTransfer (Smhc);
+  }
+
   return Status;
 }
 
@@ -1026,12 +1076,15 @@ SmhcCommand (
   CMD11 and the switch to 1.8 V IO (SD 4.2.4.2; BSP: CMD11 and the clock
   updates around it carry the voltage-switch flag, the controller reports
   the end of the sequence with RINT VOLTAGE_CHANGE_DONE).
+
+  @param[in] CardAt18  The card already signals at 1.8 V: switch the IO only.
 **/
 STATIC
 EFI_STATUS
 EFIAPI
 SmhcSwitchSignalVoltage (
-  IN SD_MMC_HOST_PROTOCOL  *This
+  IN SD_MMC_HOST_PROTOCOL  *This,
+  IN BOOLEAN               CardAt18
   )
 {
   SMHC                                 *Smhc;
@@ -1044,6 +1097,23 @@ SmhcSwitchSignalVoltage (
   Smhc = SMHC_FROM_HOST (This);
   if (!This->Capability.Signal18) {
     return EFI_UNSUPPORTED;
+  }
+
+  if (CardAt18) {
+    Status = CardClock (Smhc, FALSE, FALSE);
+    if (EFI_ERROR (Status)) {
+      return Status;
+    }
+
+    Status = FdtDeviceSetPinctrlState (Smhc->Fdt, Node (Smhc), "mmc_1v8");
+    if (EFI_ERROR (Status)) {
+      DEBUG ((DEBUG_ERROR, "%a: %a: IO to 1.8 V: %r\n", __func__, Smhc->Path, Status));
+      return Status;
+    }
+
+    Smhc->Io18 = TRUE;
+    MicroSecondDelay (10 * 1000);
+    return CardClock (Smhc, TRUE, FALSE);
   }
 
   // Clock running without low-power gating during the switch.
@@ -1078,6 +1148,7 @@ SmhcSwitchSignalVoltage (
   Smhc->Io18 = TRUE;
   MicroSecondDelay (10 * 1000);             // >= 5 ms with the clock stopped
 
+  MmioWrite32 (Smhc->Base + SMHC_RINT, 0xFFFFFFFF);
   Status = CardClock (Smhc, TRUE, TRUE);
   if (EFI_ERROR (Status)) {
     return Status;
@@ -1090,7 +1161,8 @@ SmhcSwitchSignalVoltage (
   Status = WaitRint (Smhc, RINT_CMD_DONE, 0, 10 * 1000, &Rint);
   MmioWrite32 (Smhc->Base + SMHC_RINT, 0xFFFFFFFF);
   if (EFI_ERROR (Status) || ((MmioRead32 (Smhc->Base + SMHC_STATUS) & STATUS_CARD_BUSY) != 0)) {
-    DEBUG ((DEBUG_ERROR, "%a: %a: card did not complete the switch (RINT 0x%x)\n", __func__, Smhc->Path, Rint));
+    DEBUG ((DEBUG_ERROR, "%a: %a: card did not complete the switch (RINT 0x%x, STATUS 0x%x)\n",
+      __func__, Smhc->Path, Rint, MmioRead32 (Smhc->Base + SMHC_STATUS)));
     return EFI_DEVICE_ERROR;
   }
 
@@ -1130,6 +1202,11 @@ TuningPass (
     Packet.InDataBuffer     = Block;
     Packet.InTransferLength = Length;
     if (EFI_ERROR (Execute (Smhc, &Packet, 0))) {
+      //
+      // The card still works on the command and ignores the next one until
+      // its block is out (150 ms for 40 blocks at most).
+      //
+      MicroSecondDelay (4000);
       return FALSE;
     }
 
@@ -1215,14 +1292,14 @@ SmhcExecuteTuning (
 }
 
 /**
-  Leave the card at 3.3 V for whoever comes next (OS, or BROM/BOOT0 after a
-  reset): only a power cycle takes an SD card out of 1.8 V signalling, and
-  the DT marks the card supply always-on.
+  Leave the IO at 3.3 V for whoever comes next (OS, or BROM/BOOT0 after a
+  reset), and the card too where its supply can be switched off: only a power
+  cycle takes an SD card out of 1.8 V signalling.
 
-  Not covered: a reset by the hardware watchdog (firmware hang) resets the
-  SoC only, the card supply stays up and the card at 1.8 V, which BROM /
-  BOOT0 then cannot read at 3.3 V until the board is power cycled. Firmware
-  cannot run code at that point. Boards that enter UHS-I carry that risk.
+  An always-on supply (shared with other parts of the board) leaves the card
+  at 1.8 V until the board loses power, and so does a reset by the hardware
+  watchdog. The next owner then has to recognize such a card, as
+  SdMmcPassThruDxe does from the CMD6 function bits.
 **/
 STATIC
 VOID
@@ -1283,6 +1360,27 @@ OnResetNotificationProtocol (
     ResetNotify->RegisterResetNotify (ResetNotify, OnResetSystem);
     gBS->CloseEvent (Event);
   }
+}
+
+STATIC
+BOOLEAN
+SupplyAlwaysOn (
+  IN CONST VOID   *Fdt,
+  IN INT32        NodeOffset,
+  IN CONST CHAR8  *Property
+  )
+{
+  CONST UINT32  *Phandle;
+  INT32         Length;
+  INT32         Supply;
+
+  Phandle = FdtGetProp (Fdt, NodeOffset, Property, &Length);
+  if ((Phandle == NULL) || (Length != sizeof (*Phandle))) {
+    return FALSE;
+  }
+
+  Supply = FdtNodeOffsetByPhandle (Fdt, SwapBytes32 (ReadUnaligned32 (Phandle)));
+  return (Supply >= 0) && (FdtGetProp (Fdt, Supply, "regulator-always-on", NULL) != NULL);
 }
 
 STATIC
@@ -1425,6 +1523,7 @@ SmhcReady (
   ReadCapability (Smhc, Fdt, NodeOffset);
   SetupDma (Smhc);
   FdtDeviceGetSupply (Fdt, NodeOffset, "vmmc", &Smhc->Vmmc);
+  Smhc->VmmcAlwaysOn = SupplyAlwaysOn (Fdt, NodeOffset, "vmmc-supply");
   if (!Smhc->Host.Capability.NonRemovable && !EFI_ERROR (FdtDeviceGetGpio (Fdt, NodeOffset, "cd", 0, &Smhc->Cd))) {
     Smhc->HaveCd = !EFI_ERROR (Smhc->Cd.Provider->SetDirection (
                                                     Smhc->Cd.Provider,

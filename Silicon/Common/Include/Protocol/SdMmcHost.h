@@ -92,13 +92,18 @@ EFI_STATUS
 /**
   SD UHS-I voltage switch: send CMD11 and, if the card accepts it, switch
   the IO to 1.8 V with the clock handling the spec requires. On failure the
-  card is in an undefined state; the caller resets with a power cycle and
-  stays at 3.3 V.
+  card is in an undefined state; the caller resets it and stays at 3.3 V.
+
+  @param[in] CardAt18  The card already signals at 1.8 V (left there by an
+                       earlier boot, and its supply cannot be switched off):
+                       only switch the IO of the host, without CMD11, which
+                       such a card does not accept.
 **/
 typedef
 EFI_STATUS
 (EFIAPI *SD_MMC_HOST_SWITCH_SIGNAL_VOLTAGE)(
-  IN SD_MMC_HOST_PROTOCOL  *This
+  IN SD_MMC_HOST_PROTOCOL  *This,
+  IN BOOLEAN               CardAt18
   );
 
 /**

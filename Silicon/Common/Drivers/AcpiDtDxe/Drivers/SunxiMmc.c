@@ -281,6 +281,13 @@ MmcAdd (
       SunxiDsdAddInteger (&Extra, &Count, mMmcFlags[Flag], 1);
     }
   }
+  //
+  // Only a tree that asks for it may detect the card on DAT3: the line carries
+  // data once the card uses four bits.
+  //
+  if (fdt_getprop (Fdt, Node, "data3-detect", NULL) != NULL) {
+    SunxiDsdAddInteger (&Extra, &Count, "sunxi,native-card-detect", 1);
+  }
   if (!Removable && (fdt_getprop (Fdt, Node, "mmc-hs200-1_8v", NULL) != NULL)) {
     for (Flag = 0; Flag < ARRAY_SIZE (mMmcHs200Delays); Flag++) {
       INT32         Length;

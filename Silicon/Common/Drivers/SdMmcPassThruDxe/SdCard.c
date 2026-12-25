@@ -142,6 +142,7 @@ SdCardBringUp (
   BOOLEAN               V2;
   BOOLEAN               TryUhs;
   BOOLEAN               Uhs;
+  BOOLEAN               NoIoSwitch;
   UINTN                 Retry;
   UINT8                 SwitchStatus[64];
   UINT8                 CardFunctions;
@@ -152,6 +153,7 @@ SdCardBringUp (
 
   Host   = Private->Host;
   ZeroMem (Failed, sizeof (Failed));
+  NoIoSwitch = FALSE;
   TryUhs = AllowUhs && Host->Capability.Signal18 &&
            (Host->Capability.Timing[SdMmcTimingSdr50] ||
             Host->Capability.Timing[SdMmcTimingSdr104] ||
@@ -159,8 +161,8 @@ SdCardBringUp (
 
 Again:
   //
-  // Always start from a power cycle: after a warm reset the card may still
-  // run its IO at 1.8 V, which only removing power undoes.
+  // Start from a power cycle where the host can do one: only removing power
+  // takes a card out of 1.8 V signalling. Otherwise see the CMD6 check below.
   //
   Status = Host->Reset (Host, TRUE);
   if (EFI_ERROR (Status)) {
@@ -204,7 +206,7 @@ Again:
     Uhs ? ", 1.8 V signalling accepted" : ""));
 
   if (Uhs) {
-    Status = Host->SwitchSignalVoltage (Host);
+    Status = Host->SwitchSignalVoltage (Host, FALSE);
     if (EFI_ERROR (Status)) {
       DEBUG ((DEBUG_WARN, "%a: 1.8 V switch failed (%r), staying at 3.3 V\n", __func__, Status));
       TryUhs = FALSE;
@@ -259,6 +261,36 @@ Again:
   }
 
   CardFunctions = SwitchStatus[13];
+
+  //
+  // A card left at 1.8 V by an earlier boot answers S18A = 0. It reports
+  // SDR50, SDR104 and DDR50 only while it signals at 1.8 V, so these bits
+  // tell it apart from a card without UHS-I (Linux does the same check).
+  // The IO has to follow the card also after a failed UHS-I attempt, when
+  // the host could not remove power: then only the fast modes are left out.
+  //
+  if (!Uhs && V2 && Host->Capability.Signal18 && !NoIoSwitch && ((CardFunctions & (BIT2 | BIT3 | BIT4)) != 0)) {
+    Status = Host->SwitchSignalVoltage (Host, TRUE);
+    if (EFI_ERROR (Status)) {
+      DEBUG ((DEBUG_WARN, "%a: IO to 1.8 V failed (%r), staying at 3.3 V\n", __func__, Status));
+      NoIoSwitch = TRUE;
+      TryUhs     = FALSE;
+      goto Again;
+    }
+
+    DEBUG ((DEBUG_INFO, "%a: card is already at 1.8 V%a\n", __func__, TryUhs ? "" : ", slow modes only"));
+    Uhs = TRUE;
+    if (!TryUhs) {
+      Failed[SdMmcTimingSdr104] = TRUE;
+      Failed[SdMmcTimingSdr50]  = TRUE;
+      Failed[SdMmcTimingDdr50]  = TRUE;
+    }
+
+    Status = SetBus (Private, 25000000, Private->BusWidth, SdMmcTimingSdr12);
+    if (EFI_ERROR (Status)) {
+      return Status;
+    }
+  }
 
   //
   // Fastest common mode first; a UHS mode that cannot be tuned is dropped
