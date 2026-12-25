@@ -7,6 +7,7 @@ SD/eMMC/UFS, and at fixed offsets inside the SPI NOR.
 
 import re
 import shlex
+import struct
 from dataclasses import dataclass
 
 from . import SunxiError, headers, toc1
@@ -73,6 +74,87 @@ def check_inputs(media, boot0, package):
             f"boot0 (0x{len(boot0):x} bytes at 0x{lay.boot0_offset:x}) "
             f"overlaps the package at 0x{lay.package_offset:x}")
     return lay
+
+
+@dataclass(frozen=True)
+class Partition:
+    name: str  # as shown to the user
+    start: int  # bytes
+    end: int  # bytes, exclusive
+
+
+def _read_at(dev, offset, length):
+    dev.seek(offset)
+    return dev.read(length)
+
+
+def _gpt_partitions(dev):
+    """The GPT partitions, or None without a GPT. The header is in LBA 1, so
+    its place gives the logical block size (UFS: 4096)."""
+    for block in (512, 4096):
+        head = _read_at(dev, block, 92)
+        if len(head) < 92 or head[:8] != b"EFI PART":
+            continue
+        entries, count, size = struct.unpack_from("<QII", head, 72)
+        if not 128 <= size <= 4096 or count > 4096:
+            raise MediaError("the GPT header is damaged")
+        table = _read_at(dev, entries * block, count * size)
+        if len(table) < count * size:
+            raise MediaError("the GPT partition array cannot be read")
+        parts = []
+        for i in range(count):
+            entry = table[i * size:(i + 1) * size]
+            if not any(entry[:16]):
+                continue
+            first, last = struct.unpack_from("<QQ", entry, 32)
+            label = entry[56:128].decode("utf-16-le", "replace").split("\0")[0]
+            parts.append(Partition(f"{i + 1} ({label})" if label else f"{i + 1}",
+                                   first * block, (last + 1) * block))
+        return parts
+    return None
+
+
+def read_partitions(dev, block=SECTOR):
+    """Partitions of the disk open as `dev` (binary file); [] without a
+    partition table. `block` is the logical block size, for an MBR."""
+    parts = _gpt_partitions(dev)
+    if parts is not None:
+        return parts
+    mbr = _read_at(dev, 0, 512)
+    if len(mbr) < 512 or mbr[510:] != b"\x55\xaa":
+        return []
+    parts = []
+    for i in range(4):
+        entry = mbr[446 + 16 * i:462 + 16 * i]
+        start, count = struct.unpack_from("<II", entry, 8)
+        if entry[0] not in (0, 0x80):
+            # a boot sector: a file system on the whole disk
+            raise MediaError("the disk holds a file system without a "
+                             "partition table")
+        if entry[4] == 0xEE:
+            raise MediaError("the disk is marked as GPT, but its GPT header "
+                             "cannot be found")
+        if entry[4] and count:
+            parts.append(Partition(f"{i + 1}", start * block,
+                                   (start + count) * block))
+    return parts
+
+
+def check_partitions(media, boot0, package, dev, block=SECTOR):
+    """Raise MediaError if boot0 or package would overwrite a partition."""
+    lay = MEDIA[media]
+    if lay.mtd:
+        return
+    for what, start, data in (("boot0", lay.boot0_offset, boot0),
+                              ("boot_package", lay.package_offset, package)):
+        end = start + len(data)
+        for part in read_partitions(dev, block):
+            if part.start < end and start < part.end:
+                raise MediaError(
+                    f"{what} (0x{start:x}..0x{end:x}) would overwrite "
+                    f"partition {part.name} (0x{part.start:x}.."
+                    f"0x{part.end:x}); start the first partition at 16 MiB "
+                    "or later")
 
 
 def build_image(media, boot0, package, size=None):

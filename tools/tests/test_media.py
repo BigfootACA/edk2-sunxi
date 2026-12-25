@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 import os
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -293,6 +294,61 @@ class FlashScriptTests(unittest.TestCase):
         self.assertIn("disk window", proc.stderr)
         with open(self.dev, "rb") as f:
             self.assertEqual(f.read(), before)
+
+    def write_gpt(self, first, last, block=512):
+        """A GPT with one partition, first..last in blocks of `block`."""
+        entry = (b"\x01" * 16 + b"\x02" * 16 + struct.pack("<QQQ", first, last, 0)
+                 + "ESP".encode("utf-16-le").ljust(72, b"\0"))
+        head = (b"EFI PART" + bytes(64) + struct.pack("<QII", 2, 128, 128))
+        with open(self.dev, "r+b") as f:
+            f.seek(block)
+            f.write(head)
+            f.seek(2 * block)
+            f.write(entry)
+            f.seek(0)
+            return f.read()
+
+    def test_refuses_to_overwrite_a_partition(self):
+        # The ESP of a normal installer: 1 MiB, right over the UFS boot0.
+        for name, block in (("sd", 512), ("ufs", 512), ("ufs", 4096)):
+            with open(self.dev, "r+b") as f:
+                f.write(bytes(DISK_SIZE))
+            before = self.write_gpt((1 << 20) // block, (14 << 20) // block - 1,
+                                    block)
+            proc = self.flash("-y", name, self.dev, self.out)
+            self.assertEqual(proc.returncode, 1)
+            self.assertIn("would overwrite partition 1 (ESP)", proc.stderr)
+            with open(self.dev, "rb") as f:
+                self.assertEqual(f.read(), before)
+        proc = self.flash("-y", "-f", "ufs", self.dev, self.out)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def test_accepts_partitions_behind_the_firmware(self):
+        for block in (512, 4096):
+            with open(self.dev, "r+b") as f:
+                f.write(bytes(DISK_SIZE))
+            self.write_gpt((16 << 20) // block, (64 << 20) // block, block)
+            proc = self.flash("-y", "ufs", self.dev, self.out)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def test_mbr_partitions(self):
+        def mbr(kind, start, count, flag=0):
+            return (bytes(446) + bytes([flag, 0, 0, 0, kind, 0, 0, 0])
+                    + struct.pack("<II", start, count)).ljust(510, b"\0") \
+                + b"\x55\xaa"
+        for sector, message in (
+                (mbr(0x0C, 2048, 65536), "would overwrite partition 1"),
+                (mbr(0x0C, 32768, 65536), None),
+                (mbr(0xEE, 1, 65536), "GPT header"),
+                (mbr(0x20, 1, 1, flag=0x41), "without a partition table")):
+            with open(self.dev, "r+b") as f:
+                f.write(sector)
+            proc = self.flash("-y", "sd", self.dev, self.out)
+            if message is None:
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+            else:
+                self.assertEqual(proc.returncode, 1)
+                self.assertIn(message, proc.stderr)
 
     def test_spinor_requires_mtd_device(self):
         proc = self.flash("-y", "spinor", self.dev, self.out)

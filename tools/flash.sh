@@ -2,17 +2,20 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Write boot0 and boot_package to boot media at the vendor offsets.
 #
-#   flash.sh [-y] <sd|emmc|ufs> <device> <outdir>
+#   flash.sh [-y] [-f] <sd|emmc|ufs> <device> <outdir>
 #   flash.sh [-y] spinor <mtd> <outdir>
+#
+#   -y  do not ask    -f  write even over a partition (destroys it)
 #
 # <outdir> holds the vendor-named files (boot0_sdcard.bin | boot0_ufs.bin |
 # boot0_spinor.bin, and boot_package.fex); override with BOOT0=... PACKAGE=...
 # The files are written individually, so the rest of the media (partition
-# table, partitions) is left alone. Offsets come from tools/sunxi/media.py.
+# table, partitions) is left alone; a disk with a partition in the way is
+# refused. Offsets come from tools/sunxi/media.py.
 set -euo pipefail
 
 usage() {
-	echo "usage: ${0##*/} [-y] <sd|emmc|ufs> <device> <outdir>" >&2
+	echo "usage: ${0##*/} [-y] [-f] <sd|emmc|ufs> <device> <outdir>" >&2
 	echo "       ${0##*/} [-y] spinor </dev/mtdN> <outdir>" >&2
 	exit 2
 }
@@ -22,9 +25,11 @@ die() {
 }
 
 assume_yes=0
-while getopts yh opt; do
+force=0
+while getopts yfh opt; do
 	case $opt in
 	y) assume_yes=1 ;;
+	f) force=1 ;;
 	*) usage ;;
 	esac
 done
@@ -72,6 +77,14 @@ else
 	[[ -b $dev || -f $dev ]] || die "$dev is neither a block device nor a regular file"
 	[[ ! -e /sys/class/block/$(basename "$dev")/partition ]] ||
 		die "$dev is a partition; give the whole disk (boot0 sits before the first partition)"
+	if ((!force)); then
+		if [[ -b $dev ]] && command -v findmnt >/dev/null && findmnt -rn -S "$dev" >/dev/null; then
+			die "$dev is mounted as a whole; nothing written (-f overrides)"
+		fi
+		python3 "$media_py" check --media "$media" --boot0 "$boot0" \
+			--package "$package" --device "$dev" >/dev/null ||
+			die "$dev: nothing written (-f overrides)"
+	fi
 	conv=notrunc,fsync
 fi
 

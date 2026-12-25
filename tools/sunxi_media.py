@@ -9,6 +9,8 @@ sector 24576 (512-byte sectors); SPI NOR boot0 at 0, package at 0x40000.
 import argparse
 import os
 import shlex
+import stat
+import struct
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -37,9 +39,21 @@ def cmd_build(args):
     print(f"wrote {args.output} ({len(img)} bytes, {args.media})")
 
 
+def logical_block_size(dev):
+    if not stat.S_ISBLK(os.fstat(dev.fileno()).st_mode):
+        return media.SECTOR
+    import fcntl  # not on Windows
+    blksszget = 0x1268
+    return struct.unpack("i", fcntl.ioctl(dev, blksszget, bytes(4)))[0]
+
+
 def cmd_check(args):
-    media.check_inputs(args.media, read_file(args.boot0),
-                       read_file(args.package))
+    boot0, package = read_file(args.boot0), read_file(args.package)
+    media.check_inputs(args.media, boot0, package)
+    if args.device:
+        with open(args.device, "rb") as dev:
+            media.check_partitions(args.media, boot0, package, dev,
+                                   logical_block_size(dev))
     print("OK")
 
 
@@ -75,6 +89,8 @@ def make_parser():
     p.add_argument("--media", required=True, choices=choices)
     p.add_argument("--boot0", required=True)
     p.add_argument("--package", required=True)
+    p.add_argument("--device", help="disk or image: also check that no "
+                                    "partition of it would be overwritten")
     p.set_defaults(func=cmd_check)
 
     p = sub.add_parser("layout", help="print the dd commands for a media")
