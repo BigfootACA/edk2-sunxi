@@ -58,6 +58,15 @@
 #define CSIC_TOP_FEATURE_REG       0x1F0
 #define CSIC_TOP_VER_REG           0x1F4
 
+#define ISP600_TOP_CFG0_REG        0x000
+#define ISP600_VER_CFG_REG         0x010
+#define ISP600_MAX_WIDTH_REG       0x014
+#define ISP600_MODULE_FET_REG      0x018
+
+#define VIPP200_TOP_EN_REG         0x000
+#define VIPP200_VER_REG            0x008
+#define VIPP200_FEATURE_REG        0x00C
+
 #define IMX214_REG_MODEL_ID_HI     0x0016
 #define IMX214_REG_MODEL_ID_LO     0x0017
 #define IMX214_CHIP_ID             0x0214
@@ -209,11 +218,13 @@ VinAdd (
   )
 {
   CONST VOID              *Fdt = Context->Fdt;
-  INT32                   SensorNode, TwiNode, MipiNode, CsiNode, VincNode;
+  INT32                   SensorNode, TwiNode, MipiNode, CsiNode, VincNode, IspNode, VippNode;
   UINT64                  TwiAddr8 = 0, MclkId = 1, MipiSel = 1, CsiSel = 1, BusHz = 100000;
   UINT64                  TopBase, TopSize, CcuWinBase, CcuWinSize, MipiTopBase, MipiTopSize;
   UINT64                  MipiPhyBase, MipiPhySize, MipiPortBase, MipiPortSize;
   UINT64                  CsiBase, CsiSize, DmaBase, DmaSize;
+  UINT64                  IspBase = 0, IspSize = 0, VippBase = 0, VippSize = 0;
+  BOOLEAN                 HaveIsp = FALSE, HaveVipp = FALSE;
   UINTN                   CcuBase = 0, PckBase = 0;
   FDT_REGULATOR_PROTOCOL  *Supply = NULL;
   FDT_DEVICE_GPIO         PwdnGpio, ResetGpio;
@@ -404,6 +415,21 @@ VinAdd (
     goto FailOff;
   }
 
+  // Optional ISP0 (isp00, 0x05900000) and VIPP0 (scaler00, 0x05910000) sub-nodes
+  IspNode  = FindEnabledChildByPrefix (Fdt, Node, "allwinner,sunxi-isp", 0);
+  VippNode = FindEnabledChildByPrefix (Fdt, Node, "allwinner,sunxi-scaler", 0);
+  if ((IspNode >= 0) && !EFI_ERROR (AcpiDtGetReg (Fdt, IspNode, 0, &IspBase, &IspSize)) &&
+      (IspSize >= 0x100))
+  {
+    HaveIsp = TRUE;
+  }
+
+  if ((VippNode >= 0) && !EFI_ERROR (AcpiDtGetReg (Fdt, VippNode, 0, &VippBase, &VippSize)) &&
+      (VippSize >= 0x100))
+  {
+    HaveVipp = TRUE;
+  }
+
   // Power up PCK_VI domain and enable VIN/CSI/ISP clocks & resets
   // 1. Module clocks (CSI = PERI0_600M mux 4; ISP = PERI0_600M mux 3)
   MmioWrite32 (CcuBase + CCU_CSI_CLK_REG, (4u << 24));
@@ -451,8 +477,27 @@ VinAdd (
     MmioRead32 ((UINTN)TopBase + CSIC_TOP_FEATURE_REG), MmioRead32 ((UINTN)TopBase + CSIC_TOP_VER_REG)));
   MmioAnd32 ((UINTN)TopBase + CSIC_TOP_EN_REG, ~(UINT32)BIT31);
 
+  // PCK_VI, CLK_ISP, and CSIC_CCU_ISP/POST0 clocks are now confirmed ON: safe to probe ISP0/VIPP0 versions.
+  if (HaveIsp) {
+    MmioOr32 ((UINTN)IspBase + ISP600_TOP_CFG0_REG, BIT3);
+    DEBUG ((DEBUG_INFO, "%a: ISP0@0x%lx VER=0x%08x MAX=0x%08x FET=0x%08x\n",
+      __func__, IspBase, MmioRead32 ((UINTN)IspBase + ISP600_VER_CFG_REG),
+      MmioRead32 ((UINTN)IspBase + ISP600_MAX_WIDTH_REG),
+      MmioRead32 ((UINTN)IspBase + ISP600_MODULE_FET_REG)));
+    MmioAnd32 ((UINTN)IspBase + ISP600_TOP_CFG0_REG, ~(UINT32)BIT3);
+  }
+
+  if (HaveVipp) {
+    MmioOr32 ((UINTN)VippBase + VIPP200_TOP_EN_REG, BIT7);
+    DEBUG ((DEBUG_INFO, "%a: VIPP0@0x%lx VER=0x%08x FEAT=0x%08x\n",
+      __func__, VippBase, MmioRead32 ((UINTN)VippBase + VIPP200_VER_REG),
+      MmioRead32 ((UINTN)VippBase + VIPP200_FEATURE_REG)));
+    MmioAnd32 ((UINTN)VippBase + VIPP200_TOP_EN_REG, ~(UINT32)BIT7);
+  }
+
   // Build ACPI resources for CAM0 (RADXA930)
-  // Order: CSIC_TOP first (idx 0), CSIC_CCU, MIPI_TOP, MIPI_PHY, MIPI_PORT, CSI_PRS, CSIC_DMA0 last!
+  // Order: CSIC_TOP (0), CSIC_CCU (1), MIPI_TOP (2), MIPI_PHY (3), MIPI_PORT (4),
+  //        CSI_PRS (5), CSIC_DMA0 (6), optional ISP0 (7), optional VIPP0 (8).
   AmlBufferInit (&Resources);
   AmlGenRdMemory32Fixed (&Resources, TRUE, (UINT32)TopBase, (UINT32)TopSize);
   AmlGenRdMemory32Fixed (&Resources, TRUE, (UINT32)CcuWinBase, (UINT32)CcuWinSize);
@@ -461,11 +506,26 @@ VinAdd (
   AmlGenRdMemory32Fixed (&Resources, TRUE, (UINT32)MipiPortBase, (UINT32)MipiPortSize);
   AmlGenRdMemory32Fixed (&Resources, TRUE, (UINT32)CsiBase, (UINT32)CsiSize);
   AmlGenRdMemory32Fixed (&Resources, TRUE, (UINT32)DmaBase, (UINT32)DmaSize);
+  if (HaveIsp) {
+    AmlGenRdMemory32Fixed (&Resources, TRUE, (UINT32)IspBase, (UINT32)IspSize);
+  }
+
+  if (HaveVipp) {
+    AmlGenRdMemory32Fixed (&Resources, TRUE, (UINT32)VippBase, (UINT32)VippSize);
+  }
 
   if (EFI_ERROR (DsdtAddInterrupts (&Resources, Fdt, VincNode))) {
     DEBUG ((DEBUG_ERROR, "%a: vinc00 interrupt missing; CAM0 not published\n", __func__));
     AmlBufferFree (&Resources);
     goto FailOff;
+  }
+
+  if (HaveIsp) {
+    (void)DsdtAddInterrupts (&Resources, Fdt, IspNode);
+  }
+
+  if (HaveVipp) {
+    (void)DsdtAddInterrupts (&Resources, Fdt, VippNode);
   }
 
   TwiAcpiPath = AcpiNamespaceLookup (Context->Namespace, TwiNode);
