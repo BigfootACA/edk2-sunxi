@@ -35,6 +35,7 @@
 
 [Protocols]
   gFdtI2cBusProtocolGuid          ## PRODUCES
+  gFdtOverlaysReadyProtocolGuid   ## CONSUMES
 
 [Depex]
   TRUE

@@ -132,7 +132,9 @@ struct _FDT_REGULATOR_PROTOCOL {
 };
 
 //
-// Pin control: "pinctrl-N = <&group ...>". Apply configures one group node.
+// Pin control: "pinctrl-N = <&group ...>". Apply configures one group node
+// from the provider's FDT; ApplyNode configures a group node from an
+// arbitrary FDT blob (e.g. a pre-apply .dtbo probe node).
 //
 typedef struct _FDT_PINCTRL_PROTOCOL FDT_PINCTRL_PROTOCOL;
 
@@ -143,9 +145,18 @@ EFI_STATUS
   IN UINT32                GroupPhandle
   );
 
+typedef
+EFI_STATUS
+(EFIAPI *FDT_PINCTRL_APPLY_NODE)(
+  IN FDT_PINCTRL_PROTOCOL  *This,
+  IN CONST VOID            *Fdt,
+  IN INT32                 Node
+  );
+
 struct _FDT_PINCTRL_PROTOCOL {
-  FDT_PROVIDER_HEADER    Header;
-  FDT_PINCTRL_APPLY      Apply;
+  FDT_PROVIDER_HEADER       Header;
+  FDT_PINCTRL_APPLY         Apply;
+  FDT_PINCTRL_APPLY_NODE    ApplyNode;
 };
 
 //

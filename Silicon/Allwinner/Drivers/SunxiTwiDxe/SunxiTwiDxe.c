@@ -210,6 +210,7 @@ TwiReady (
   UINT64      Base;
   EFI_HANDLE  Handle;
   EFI_STATUS  Status;
+  BOOLEAN     Fresh;
 
   if (EFI_ERROR (FdtHelperGetReg (Fdt, Node, 0, &Base, NULL))) {
     return;
@@ -235,22 +236,127 @@ TwiReady (
 
   //
   // BOOT0/FES1 leave the bus enabled with the clock divider set for the
-  // PMIC; keep their CCR. Only enable the bus if it is not.
+  // PMIC; keep their CCR. Only enable the bus if it is not, and set the
+  // divider then: after a reset it may be 0x80, which is 24 MHz / 10.
   //
-  if ((MmioRead32 (Twi->Base + TWI_CNTR) & CNTR_BUS_EN) == 0) {
+  Fresh = (MmioRead32 (Twi->Base + TWI_CNTR) & CNTR_BUS_EN) == 0;
+  if (Fresh) {
     MmioWrite32 (Twi->Base + TWI_SRST, 1);
     MicroSecondDelay (10);
     MmioWrite32 (Twi->Base + TWI_CNTR, CNTR_BUS_EN);
   }
 
-  if (MmioRead32 (Twi->Base + TWI_CCR) == 0) {
-    MmioWrite32 (Twi->Base + TWI_CCR, (5 << 3) | 0);   // ~400 kHz from 24 MHz
+  if (Fresh || (MmioRead32 (Twi->Base + TWI_CCR) == 0)) {
+    UINT64  InputHz = 24000000;
+    UINT32  TargetHz = 100000;
+    UINT32  BestCcr = (5 << 3) | 0;
+    UINT64  BestRate = 0;
+
+    (void)FdtDeviceGetClockRate (Fdt, Node, NULL, &InputHz);
+    if (InputHz == 0) {
+      InputHz = 24000000;
+    }
+
+    (void)FdtHelperGetU32 (Fdt, Node, "clock-frequency", &TargetHz);
+    if (TargetHz == 0) {
+      TargetHz = 100000;
+    }
+
+    for (UINT32 n = 0; n < 8; n++) {
+      for (UINT32 m = 0; m < 16; m++) {
+        UINT64  Rate = InputHz / (10ULL * (m + 1) * (1ULL << n));
+        if ((Rate <= TargetHz) && (Rate > BestRate)) {
+          BestRate = Rate;
+          BestCcr  = (m << 3) | n;
+        }
+      }
+    }
+
+    MmioWrite32 (Twi->Base + TWI_CCR, BestCcr);
   }
 
   Handle = NULL;
   Status = gBS->InstallMultipleProtocolInterfaces (&Handle, &gFdtI2cBusProtocolGuid, &Twi->Bus, NULL);
   DEBUG ((DEBUG_INFO, "%a: %a @ 0x%lx (CCR 0x%x): %r\n", __func__, Twi->Path, Base,
     MmioRead32 (Twi->Base + TWI_CCR), Status));
+}
+
+#define MAX_TWI_NODES  16
+
+STATIC CHAR8  mScheduledPaths[MAX_TWI_NODES][128];
+STATIC UINTN  mScheduledCount;
+STATIC VOID   *mOverlaysReadyReg;
+
+STATIC
+BOOLEAN
+IsPathScheduled (
+  IN CONST CHAR8  *Path
+  )
+{
+  UINTN  Idx;
+
+  for (Idx = 0; Idx < mScheduledCount; Idx++) {
+    if (AsciiStrCmp (mScheduledPaths[Idx], Path) == 0) {
+      return TRUE;
+    }
+  }
+
+  return FALSE;
+}
+
+STATIC
+VOID
+ScanTwiNodes (
+  IN CONST VOID  *Fdt
+  )
+{
+  INT32  Node;
+  CHAR8  Path[128];
+
+  for (Node = FdtHelperFindCompatible (Fdt, -1, mCompatibles, NULL);
+       Node >= 0;
+       Node = FdtHelperFindCompatible (Fdt, Node, mCompatibles, NULL))
+  {
+    if (FdtGetPath ((VOID *)Fdt, Node, Path, sizeof (Path)) != 0) {
+      continue;
+    }
+
+    if (IsPathScheduled (Path)) {
+      continue;
+    }
+
+    if (mScheduledCount < MAX_TWI_NODES) {
+      AsciiStrCpyS (mScheduledPaths[mScheduledCount], sizeof (mScheduledPaths[0]), Path);
+      mScheduledCount++;
+    }
+
+    FdtDeviceWhenReady (Fdt, Node, TwiReady, NULL);
+  }
+}
+
+STATIC
+VOID
+EFIAPI
+OnOverlaysReady (
+  IN EFI_EVENT  Event,
+  IN VOID       *Context
+  )
+{
+  VOID  *Fdt;
+  VOID  *Dummy;
+
+  if (EFI_ERROR (gBS->LocateProtocol (&gFdtOverlaysReadyProtocolGuid, NULL, &Dummy))) {
+    return;
+  }
+
+  if (Event != NULL) {
+    gBS->CloseEvent (Event);
+  }
+
+  Fdt = FdtHelperGetHobFdt ();
+  if (Fdt != NULL) {
+    ScanTwiNodes (Fdt);
+  }
 }
 
 EFI_STATUS
@@ -260,19 +366,26 @@ SunxiTwiDxeEntryPoint (
   IN EFI_SYSTEM_TABLE  *SystemTable
   )
 {
-  VOID   *Fdt;
-  INT32  Node;
+  VOID        *Fdt;
+  VOID        *Dummy;
+  EFI_EVENT   Event;
+  EFI_STATUS  Status;
 
   Fdt = FdtHelperGetHobFdt ();
   if (Fdt == NULL) {
     return EFI_NOT_FOUND;
   }
 
-  for (Node = FdtHelperFindCompatible (Fdt, -1, mCompatibles, NULL);
-       Node >= 0;
-       Node = FdtHelperFindCompatible (Fdt, Node, mCompatibles, NULL))
-  {
-    FdtDeviceWhenReady (Fdt, Node, TwiReady, NULL);
+  ScanTwiNodes (Fdt);
+
+  if (EFI_ERROR (gBS->LocateProtocol (&gFdtOverlaysReadyProtocolGuid, NULL, &Dummy))) {
+    Status = gBS->CreateEvent (EVT_NOTIFY_SIGNAL, TPL_CALLBACK, OnOverlaysReady, NULL, &Event);
+    if (!EFI_ERROR (Status)) {
+      Status = gBS->RegisterProtocolNotify (&gFdtOverlaysReadyProtocolGuid, Event, &mOverlaysReadyReg);
+      if (EFI_ERROR (Status)) {
+        gBS->CloseEvent (Event);
+      }
+    }
   }
 
   return EFI_SUCCESS;

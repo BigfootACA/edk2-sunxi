@@ -214,13 +214,13 @@ SetPowerSource (
 STATIC
 EFI_STATUS
 EFIAPI
-PioApply (
+PioApplyNode (
   IN FDT_PINCTRL_PROTOCOL  *This,
-  IN UINT32                GroupPhandle
+  IN CONST VOID            *Fdt,
+  IN INT32                 Node
   )
 {
   SUNXI_PIO     *Pio;
-  INT32         Node;
   CONST CHAR8   *Pins;
   INT32         PinsLen;
   CONST CHAR8   *Function;
@@ -234,25 +234,24 @@ PioApply (
   INT32         Pull;
   EFI_STATUS    Status;
 
-  Pio  = PIO_FROM_PINCTRL (This);
-  Node = FdtNodeOffsetByPhandle (Pio->Fdt, GroupPhandle);
-  if (Node < 0) {
-    return EFI_NOT_FOUND;
+  if ((Fdt == NULL) || (Node < 0)) {
+    return EFI_INVALID_PARAMETER;
   }
 
-  Pins     = FdtGetProp (Pio->Fdt, Node, "pins", &PinsLen);
-  Function = FdtGetProp (Pio->Fdt, Node, "function", NULL);
+  Pio      = PIO_FROM_PINCTRL (This);
+  Pins     = FdtGetProp (Fdt, Node, "pins", &PinsLen);
+  Function = FdtGetProp (Fdt, Node, "function", NULL);
   if ((Pins == NULL) || (PinsLen <= 0)) {
     return EFI_SUCCESS;              // nothing to configure
   }
 
-  HasDrive = !EFI_ERROR (FdtHelperGetU32 (Pio->Fdt, Node, "drive-strength", &Drive));
+  HasDrive = !EFI_ERROR (FdtHelperGetU32 (Fdt, Node, "drive-strength", &Drive));
   Pull     = -1;
-  if (FdtGetProp (Pio->Fdt, Node, "bias-pull-up", NULL) != NULL) {
+  if (FdtGetProp (Fdt, Node, "bias-pull-up", NULL) != NULL) {
     Pull = PULL_UP;
-  } else if (FdtGetProp (Pio->Fdt, Node, "bias-pull-down", NULL) != NULL) {
+  } else if (FdtGetProp (Fdt, Node, "bias-pull-down", NULL) != NULL) {
     Pull = PULL_DOWN;
-  } else if (FdtGetProp (Pio->Fdt, Node, "bias-disable", NULL) != NULL) {
+  } else if (FdtGetProp (Fdt, Node, "bias-disable", NULL) != NULL) {
     Pull = PULL_NONE;
   }
 
@@ -287,7 +286,7 @@ PioApply (
   // "power-source" (mV) sets the IO voltage of the whole bank: done once,
   // after the pins are configured (BSP: PF only, for SD UHS).
   //
-  if (!EFI_ERROR (FdtHelperGetU32 (Pio->Fdt, Node, "power-source", &Drive))) {
+  if (!EFI_ERROR (FdtHelperGetU32 (Fdt, Node, "power-source", &Drive))) {
     Status = SetPowerSource (Pio, BankLetter, Drive);
     if (EFI_ERROR (Status) && (Status != EFI_UNSUPPORTED)) {
       return Status;
@@ -295,6 +294,26 @@ PioApply (
   }
 
   return EFI_SUCCESS;
+}
+
+STATIC
+EFI_STATUS
+EFIAPI
+PioApply (
+  IN FDT_PINCTRL_PROTOCOL  *This,
+  IN UINT32                GroupPhandle
+  )
+{
+  SUNXI_PIO  *Pio;
+  INT32      Node;
+
+  Pio  = PIO_FROM_PINCTRL (This);
+  Node = FdtNodeOffsetByPhandle (Pio->Fdt, GroupPhandle);
+  if (Node < 0) {
+    return EFI_NOT_FOUND;
+  }
+
+  return PioApplyNode (This, Pio->Fdt, Node);
 }
 
 STATIC
@@ -470,6 +489,7 @@ SunxiPinctrlDxeEntryPoint (
     Pio->Pinctrl.Header.Revision  = FDT_PROVIDER_REVISION;
     Pio->Pinctrl.Header.Phandle   = Phandle;
     Pio->Pinctrl.Apply            = PioApply;
+    Pio->Pinctrl.ApplyNode        = PioApplyNode;
     Pio->Gpio.Header.Revision     = FDT_PROVIDER_REVISION;
     Pio->Gpio.Header.Phandle      = Phandle;
     Pio->Gpio.SetDirection        = PioGpioSetDirection;
