@@ -1849,7 +1849,7 @@ FnStartController (
   M      = MUSB_FROM_USBFN (This);
   OldTpl = gBS->RaiseTPL (TPL_NOTIFY);
   if (M->Owner == InventraUsbOwnerUsbDevice) {
-    Status = EFI_ACCESS_DENIED;                  // Fastboot runs it (and never lets go)
+    Status = EFI_ACCESS_DENIED;                  // Fastboot runs it
   } else if (M->Owner == InventraUsbOwnerUsbFn) {
     Status = EFI_ALREADY_STARTED;
   } else {

@@ -816,6 +816,63 @@ ControllerStart (
 //
 // USB_DEVICE_PROTOCOL (one instance)
 //
+
+/**
+  Free UsbDeviceStart()'s descriptor copies. Controller stopped.
+**/
+STATIC
+VOID
+FreeDescriptors (
+  IN MUSB  *M
+  )
+{
+  UINTN  Index;
+
+  if ((M->DeviceDescriptor != NULL) && (M->Descriptors != NULL)) {
+    for (Index = 0; Index < M->DeviceDescriptor->NumConfigurations; Index++) {
+      FreePool (M->Descriptors[Index]);
+    }
+  }
+
+  if (M->Descriptors != NULL) {
+    FreePool (M->Descriptors);
+  }
+
+  if (M->DeviceDescriptor != NULL) {
+    FreePool (M->DeviceDescriptor);
+  }
+
+  M->Descriptors      = NULL;
+  M->DeviceDescriptor = NULL;
+}
+
+STATIC
+EFI_STATUS
+EFIAPI
+UsbDeviceStop (
+  VOID
+  )
+{
+  MUSB     *M;
+  EFI_TPL  OldTpl;
+
+  M = mInventraUsbGadget;
+  if ((M == NULL) || (M->Owner != InventraUsbOwnerUsbDevice)) {
+    return EFI_NOT_STARTED;
+  }
+
+  OldTpl = gBS->RaiseTPL (TPL_NOTIFY);
+  ControllerStop (M);                            // soft disconnect, queued data dropped
+  M->Started    = FALSE;
+  M->Owner      = InventraUsbOwnerNone;
+  M->RxCallback = NULL;
+  M->TxCallback = NULL;
+  FreeDescriptors (M);
+  gBS->RestoreTPL (OldTpl);
+  DEBUG ((DEBUG_INFO, "InventraUsb: 0x%lx: device stopped\n", (UINT64)M->Base));
+  return EFI_SUCCESS;
+}
+
 STATIC
 EFI_STATUS
 EFIAPI
@@ -840,6 +897,8 @@ UsbDeviceStart (
     DEBUG ((DEBUG_ERROR, "InventraUsb: 0x%lx: in use by an EFI_USBFN_IO_PROTOCOL client\n", (UINT64)M->Base));
     return EFI_ACCESS_DENIED;
   }
+
+  UsbDeviceStop ();                              // a restart without Stop()
 
   //
   // Keep copies: callers may pass the array (or the descriptors) on their
@@ -940,7 +999,8 @@ UsbDeviceSend (
 
 STATIC USB_DEVICE_PROTOCOL  mInventraUsbUsbDevice = {
   UsbDeviceStart,
-  UsbDeviceSend
+  UsbDeviceSend,
+  UsbDeviceStop
 };
 
 //

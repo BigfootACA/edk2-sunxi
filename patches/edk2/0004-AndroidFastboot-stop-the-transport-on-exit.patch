@@ -1,0 +1,110 @@
+diff --git a/EmbeddedPkg/Application/AndroidFastboot/AndroidFastbootApp.c b/EmbeddedPkg/Application/AndroidFastboot/AndroidFastbootApp.c
+index b16478bea0..d1ed69ce55 100644
+--- a/EmbeddedPkg/Application/AndroidFastboot/AndroidFastbootApp.c
++++ b/EmbeddedPkg/Application/AndroidFastboot/AndroidFastbootApp.c
+@@ -506,7 +506,7 @@ FastbootAppEntryPoint (
+                          );
+   if (EFI_ERROR (Status)) {
+     DEBUG ((DEBUG_ERROR, "Fastboot: Couldn't start transport: %r\n", Status));
+-    return Status;
++    goto Exit;
+   }
+ 
+   // Talk to the user
+@@ -519,9 +519,13 @@ FastbootAppEntryPoint (
+   WaitEventArray[0] = mFinishedEvent;
+   WaitEventArray[1] = TextIn->WaitForKey;
+   while (1) {
+-    gBS->WaitForEvent (2, WaitEventArray, &EventIndex);
+-    Status = TextIn->ReadKeyStroke (gST->ConIn, &Key);
+-    if (Key.ScanCode == SCAN_NULL) {
++    Status = gBS->WaitForEvent (2, WaitEventArray, &EventIndex);
++    if (EFI_ERROR (Status) || (EventIndex == 0)) {
++      break;
++    }
++
++    Status = TextIn->ReadKeyStroke (TextIn, &Key);
++    if (!EFI_ERROR (Status) && (Key.ScanCode == SCAN_NULL)) {
+       if ((Key.UnicodeChar == CHAR_CARRIAGE_RETURN) ||
+           (Key.UnicodeChar == L' '))
+       {
+@@ -530,12 +534,20 @@ FastbootAppEntryPoint (
+     }
+   }
+ 
+-  mTransport->Stop ();
++  Status = mTransport->Stop ();
+   if (EFI_ERROR (Status)) {
+     DEBUG ((DEBUG_ERROR, "Warning: Fastboot Transport Stop: %r\n", Status));
+   }
+ 
++  Status = EFI_SUCCESS;
++
++Exit:
++  // This image is unloaded when it returns: no event may call into it later.
++  gBS->CloseEvent (ReceiveEvent);
++  gBS->CloseEvent (mFatalSendErrorEvent);
++  gBS->CloseEvent (mFinishedEvent);
++
+   mPlatform->UnInit ();
+ 
+-  return EFI_SUCCESS;
++  return Status;
+ }
+diff --git a/EmbeddedPkg/Drivers/AndroidFastbootTransportUsbDxe/FastbootTransportUsb.c b/EmbeddedPkg/Drivers/AndroidFastbootTransportUsbDxe/FastbootTransportUsb.c
+index fe934cce59..a2941a1165 100644
+--- a/EmbeddedPkg/Drivers/AndroidFastbootTransportUsbDxe/FastbootTransportUsb.c
++++ b/EmbeddedPkg/Drivers/AndroidFastbootTransportUsbDxe/FastbootTransportUsb.c
+@@ -183,8 +183,22 @@ FastbootTransportUsbStop (
+   VOID
+   )
+ {
+-  // not yet implemented in USB
+-  return EFI_SUCCESS;
++  EFI_STATUS                Status;
++  FASTBOOT_USB_PACKET_LIST  *Entry;
++
++  Status = mUsbDevice->Stop ();
++
++  // The event belongs to the application, which is about to exit.
++  mReceiveEvent = NULL;
++
++  while (!IsListEmpty (&mPacketList)) {
++    Entry = (FASTBOOT_USB_PACKET_LIST *)GetFirstNode (&mPacketList);
++    RemoveEntryList (&Entry->Link);
++    FreePool (Entry->Buffer);
++    FreePool (Entry);
++  }
++
++  return Status;
+ }
+ 
+ /*
+diff --git a/EmbeddedPkg/Include/Protocol/UsbDevice.h b/EmbeddedPkg/Include/Protocol/UsbDevice.h
+index b299ee10a7..db6761e993 100644
+--- a/EmbeddedPkg/Include/Protocol/UsbDevice.h
++++ b/EmbeddedPkg/Include/Protocol/UsbDevice.h
+@@ -102,9 +102,23 @@ EFI_STATUS
+   IN USB_DEVICE_TX_CALLBACK  TxCallback
+   );
+ 
++/*
++  Disconnect from the host and release the controller. No callback is called
++  after this returns.
++
++  @retval EFI_SUCCESS      The device is disconnected.
++  @retval EFI_NOT_STARTED  Start() was not called.
++*/
++typedef
++EFI_STATUS
++(*USB_DEVICE_STOP) (
++  VOID
++  );
++
+ struct _USB_DEVICE_PROTOCOL {
+   USB_DEVICE_START    Start;
+   USB_DEVICE_SEND     Send;
++  USB_DEVICE_STOP     Stop;
+ };
+ 
+ typedef struct _USB_DEVICE_PROTOCOL USB_DEVICE_PROTOCOL;

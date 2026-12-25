@@ -819,8 +819,28 @@ DwUsb3GadgetPoll (
 }
 
 /**
+  DCFG of an idle device controller: address 0, no LPM and the fastest speed
+  the wiring has. A core soft reset does not clear DCFG, and the Windows
+  function driver (ufxsynopsys) only offers SuperSpeed when it finds that
+  speed here, so a high speed value would survive into the OS.
+  DwUsb3GadgetStart () sets the speed of the firmware's own clients.
+**/
+STATIC
+VOID
+SetIdleDeviceConfig (
+  IN DW_USB3  *Dwc
+  )
+{
+  UINT32  Config;
+
+  Config  = MmioRead32 (Dwc->Base + DWC3_DCFG) & ~(DCFG_SPEED_MASK | DCFG_DEVADDR_MASK | BIT22);
+  Config |= ((Dwc->Usb3->Quirks & DW_USB3_QUIRK_USB2_ONLY) != 0) ? DCFG_SPEED_HS : DCFG_SPEED_SS;
+  MmioWrite32 (Dwc->Base + DWC3_DCFG, Config);
+}
+
+/**
   Device role entered (core already reset, PRTCAPDIR = device): event
-  buffer, EP0, high speed. Not running yet.
+  buffer, EP0. Not running yet.
 **/
 EFI_STATUS
 DwUsb3GadgetInit (
@@ -857,8 +877,7 @@ DwUsb3GadgetInit (
   Dwc->Running     = FALSE;
   Dwc->Overflow    = FALSE;
 
-  // High speed, address 0, no LPM.
-  MmioWrite32 (Base + DWC3_DCFG, (MmioRead32 (Base + DWC3_DCFG) & ~(DCFG_SPEED_MASK | DCFG_DEVADDR_MASK | BIT22)) | DCFG_SPEED_HS);
+  SetIdleDeviceConfig (Dwc);
 
   MmioWrite32 (Base + DWC3_GEVNTADRLO, (UINT32)Dwc->EventsDevice);
   MmioWrite32 (Base + DWC3_GEVNTADRHI, (UINT32)RShiftU64 (Dwc->EventsDevice, 32));
@@ -966,6 +985,7 @@ DwUsb3GadgetStop (
   MmioWrite32 (Dwc->Base + DWC3_DEVTEN, 0);
   MmioWrite32 (Dwc->Base + DWC3_GEVNTSIZ, GEVNTSIZ_INTMASK);
   MmioWrite32 (Dwc->Base + DWC3_DALEPENA, 0);
+  SetIdleDeviceConfig (Dwc);
   Dwc->Running = FALSE;
 
   while (Dwc->RxQueueHead != Dwc->RxQueueTail) {
@@ -977,6 +997,47 @@ DwUsb3GadgetStop (
 //
 // USB_DEVICE_PROTOCOL (one instance, see DwUsb3Dxe.c)
 //
+STATIC
+EFI_STATUS
+UsbDeviceStop (
+  VOID
+  )
+{
+  DW_USB3  *Dwc;
+  EFI_TPL  OldTpl;
+  UINTN    Index;
+
+  Dwc = mDwUsb3Gadget;
+  if ((Dwc == NULL) || (Dwc->Owner != DwUsb3OwnerUsbDevice)) {
+    return EFI_NOT_STARTED;
+  }
+
+  OldTpl      = gBS->RaiseTPL (TPL_CALLBACK);
+  Dwc->InPoll = TRUE;                            // keep the timers out, as the UsbFn calls do
+  DwUsb3GadgetStop (Dwc);                        // disconnects from the host
+  Dwc->GadgetStarted = FALSE;
+  Dwc->Configured    = FALSE;
+  Dwc->TxBusy        = FALSE;
+  Dwc->Owner         = DwUsb3OwnerNone;
+  Dwc->RxCallback    = NULL;
+  Dwc->TxCallback    = NULL;
+  if (Dwc->DeviceDescriptor != NULL) {
+    for (Index = 0; Index < Dwc->DeviceDescriptor->NumConfigurations; Index++) {
+      FreePool (Dwc->Descriptors[Index]);
+    }
+
+    FreePool (Dwc->DeviceDescriptor);
+  }
+
+  FreePool (Dwc->Descriptors);
+  Dwc->DeviceDescriptor = NULL;
+  Dwc->Descriptors      = NULL;
+  Dwc->InPoll           = FALSE;
+  gBS->RestoreTPL (OldTpl);
+  DEBUG ((DEBUG_INFO, "DwUsb3: gadget stopped\n"));
+  return EFI_SUCCESS;
+}
+
 STATIC
 EFI_STATUS
 UsbDeviceStart (
@@ -1006,6 +1067,8 @@ UsbDeviceStart (
     return EFI_ACCESS_DENIED;
   }
 
+  UsbDeviceStop ();                              // a restart without Stop()
+
   //
   // Keep copies: callers may pass the array (or the descriptors) on their
   // stack (EmbeddedPkg FastbootTransportUsb does: &Responses).
@@ -1031,11 +1094,22 @@ UsbDeviceStart (
   Dwc->GadgetStarted    = TRUE;
   Status                = EFI_SUCCESS;
   if (Dwc->Role == DwUsb3RoleDevice) {
-    DwUsb3GadgetStop (Dwc);
-    Status = DwUsb3GadgetStart (Dwc);
+    //
+    // From a core reset: a previous client's stop left the event buffer and
+    // the endpoints disabled.
+    //
+    Dwc->InPoll = TRUE;
+    Status      = DwUsb3RestartDevice (Dwc);
+    Dwc->InPoll = FALSE;
   }
 
   gBS->RestoreTPL (OldTpl);
+  if (EFI_ERROR (Status)) {
+    UsbDeviceStop ();                            // the controller is free for the next client
+    DEBUG ((DEBUG_ERROR, "DwUsb3: gadget start: %r\n", Status));
+    return Status;
+  }
+
   DEBUG ((DEBUG_INFO, "DwUsb3: gadget started (role %u)\n", Dwc->Role));
   return Status;
 }
@@ -1097,5 +1171,6 @@ UsbDeviceSend (
 
 USB_DEVICE_PROTOCOL  mDwUsb3UsbDevice = {
   UsbDeviceStart,
-  UsbDeviceSend
+  UsbDeviceSend,
+  UsbDeviceStop
 };

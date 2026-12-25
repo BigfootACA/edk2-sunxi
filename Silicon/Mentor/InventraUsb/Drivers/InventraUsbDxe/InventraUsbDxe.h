@@ -144,7 +144,7 @@ typedef enum {
 
 typedef enum {
   InventraUsbOwnerNone,
-  InventraUsbOwnerUsbDevice,                // USB_DEVICE_PROTOCOL (Fastboot); never released
+  InventraUsbOwnerUsbDevice,                // USB_DEVICE_PROTOCOL (Fastboot), Start .. Stop
   InventraUsbOwnerUsbFn                     // EFI_USBFN_IO_PROTOCOL, StartController .. StopController
 } MUSB_OWNER;
 

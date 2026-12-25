@@ -35,11 +35,17 @@ SelectLun (
     return;
   }
 
-  Lun           = &Dev->Luns[Dev->CurrentLun];
-  Lun->SenseKey = Dev->SenseKey;
-  Lun->Asc      = Dev->Asc;
-  Lun->Ascq     = Dev->Ascq;
-  PrefetchDrop (Dev);                             // the buffers hold the other LUN's blocks
+  //
+  // CurrentLun is past the array until the first unit is selected.
+  //
+  if (Dev->CurrentLun < Dev->LunCount) {
+    Lun           = &Dev->Luns[Dev->CurrentLun];
+    Lun->SenseKey = Dev->SenseKey;
+    Lun->Asc      = Dev->Asc;
+    Lun->Ascq     = Dev->Ascq;
+  }
+
+  PrefetchDrop (Dev);                            // the buffers hold the other LUN's blocks
 
   Lun                = &Dev->Luns[Index];
   Dev->CurrentLun    = Index;

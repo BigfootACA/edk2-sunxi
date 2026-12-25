@@ -214,7 +214,7 @@ typedef enum {
 
 typedef enum {
   DwUsb3OwnerNone,
-  DwUsb3OwnerUsbDevice,                           // USB_DEVICE_PROTOCOL (Fastboot); never released
+  DwUsb3OwnerUsbDevice,                           // USB_DEVICE_PROTOCOL (Fastboot), Start .. Stop
   DwUsb3OwnerUsbFn                                // EFI_USBFN_IO_PROTOCOL, StartController .. StopController
 } DW_USB3_OWNER;
 
