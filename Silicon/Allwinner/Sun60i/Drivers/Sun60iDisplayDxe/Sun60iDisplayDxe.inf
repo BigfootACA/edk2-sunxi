@@ -16,6 +16,10 @@
 
 [Sources]
   Sun60iDisplayDxe.c
+  Sun60iDsi.c
+  Sun60iDsi.h
+  Sun60iDsiPhy.c
+  Sun60iDsiRegs.h
 
 [Packages]
   EmbeddedPkg/EmbeddedPkg.dec
@@ -37,6 +41,7 @@
   FrameBufferBltLib
   IoLib
   MemoryAllocationLib
+  PrintLib
   TimerLib
   UefiBootServicesTableLib
   UefiDriverEntryPoint
@@ -45,6 +50,8 @@
   gEfiGraphicsOutputProtocolGuid            ## PRODUCES
   gEfiDevicePathProtocolGuid                ## PRODUCES
   gDisplayHandoffProtocolGuid               ## PRODUCES
+  gFdtI2cBusProtocolGuid                    ## CONSUMES
+  gFdtOverlaysReadyProtocolGuid             ## CONSUMES
 
 [Depex]
   TRUE

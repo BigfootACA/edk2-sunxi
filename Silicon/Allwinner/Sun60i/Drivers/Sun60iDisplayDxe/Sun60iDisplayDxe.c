@@ -25,6 +25,8 @@
 #include <Protocol/GraphicsOutput.h>
 #include <Protocol/DisplayHandoff.h>
 
+#include "Sun60iDsi.h"
+
 //
 // SoC constants not described by the vendor device tree.
 //
@@ -526,7 +528,105 @@ HdmiReady (
   MmioOr32 (Display->Hdmi + HDMI_PHY_WRAPPER + WRAP_CTRL, 0x17);
   MmioAnd32 (Display->Hdmi + HDMI_PHY_WRAPPER + WRAP_PLL, ~(UINT32)PLL_OUTPUT_GATE);
   MmioAnd32 (Display->Hdmi + HDMI_PHY_WRAPPER + WRAP_CLK, ~(UINT32)CLK_OUTCLK_CCU);
-  DEBUG ((DEBUG_INFO, "Sun60iDisplay: HPD %u\n", DwHdmiHotPlug (Display->Hdmi)));
+  //
+  // Give a slow HDMI monitor up to 1 second to assert HPD before probing DSI0.
+  //
+  {
+    BOOLEAN  HdmiPlugged = FALSE;
+    for (UINTN WaitMs = 0; WaitMs < 1000; WaitMs += 20) {
+      if (DwHdmiHotPlug (Display->Hdmi)) {
+        HdmiPlugged = TRUE;
+        break;
+      }
+
+      MicroSecondDelay (20 * 1000);
+    }
+
+    DEBUG ((DEBUG_INFO, "Sun60iDisplay: HPD %u\n", HdmiPlugged));
+    if (HdmiPlugged) {
+      goto UseHdmi;
+    }
+  }
+
+  {
+    SUN60I_DSI_RESULT  DsiRes;
+
+    Status = Sun60iDsiTryBringUp (Fdt, Display->De, Mhz, &FbBase, &Pages, &DsiRes);
+    if (!EFI_ERROR (Status)) {
+      Fb = (VOID *)(UINTN)FbBase;
+
+      Display->Info.Version              = 0;
+      Display->Info.HorizontalResolution = DsiRes.HActive;
+      Display->Info.VerticalResolution   = DsiRes.VActive;
+      Display->Info.PixelFormat          = PixelBlueGreenRedReserved8BitPerColor;
+      Display->Info.PixelsPerScanLine    = DsiRes.HActive;
+      Display->GopMode.MaxMode           = 1;
+      Display->GopMode.Mode              = 0;
+      Display->GopMode.Info              = &Display->Info;
+      Display->GopMode.SizeOfInfo        = sizeof (Display->Info);
+      Display->GopMode.FrameBufferBase   = (UINTN)Fb;
+      Display->GopMode.FrameBufferSize   = (UINTN)DsiRes.HActive * DsiRes.VActive * 4;
+      Display->Gop.QueryMode             = GopQueryMode;
+      Display->Gop.SetMode               = GopSetMode;
+      Display->Gop.Blt                   = GopBlt;
+      Display->Gop.Mode                  = &Display->GopMode;
+
+      BltSize = 0;
+      FrameBufferBltConfigure (Fb, &Display->Info, NULL, &BltSize);
+      Display->Blt = AllocatePool (BltSize);
+      if ((Display->Blt == NULL) || EFI_ERROR (FrameBufferBltConfigure (Fb, &Display->Info, Display->Blt, &BltSize))) {
+        return;
+      }
+
+      Display->Handoff.Revision         = DISPLAY_HANDOFF_REVISION;
+      Display->Handoff.FrameBufferBase  = FbBase;
+      Display->Handoff.ReservedBytes    = EFI_PAGES_TO_SIZE (Pages);
+      Display->Handoff.PitchBytes       = DsiRes.HActive * 4;
+      Display->Handoff.BytesPerPixel    = 4;
+      Display->Handoff.PixelClockHz     = DsiRes.PixelClockHz;
+      Display->Handoff.HActive          = DsiRes.HActive;
+      Display->Handoff.HFrontPorch      = DsiRes.HFrontPorch;
+      Display->Handoff.HSync            = DsiRes.HSync;
+      Display->Handoff.HBackPorch       = DsiRes.HBackPorch;
+      Display->Handoff.VActive          = DsiRes.VActive;
+      Display->Handoff.VFrontPorch      = DsiRes.VFrontPorch;
+      Display->Handoff.VSync            = DsiRes.VSync;
+      Display->Handoff.VBackPorch       = DsiRes.VBackPorch;
+      Display->Handoff.Flags            = 0;
+      Display->Handoff.Vic              = 0;
+      Display->Handoff.ReferenceClockHz = (UINT64)Mhz * 1000000;
+      Display->Handoff.Capabilities     = DISPLAY_HANDOFF_CAP_MODESET | DISPLAY_HANDOFF_CAP_DDC | DISPLAY_HANDOFF_CAP_DSI;
+      Display->Handoff.OutputKind       = DISPLAY_HANDOFF_OUTPUT_DSI;
+      Display->Handoff.DsiLanes         = DsiRes.Lanes;
+      Display->Handoff.DsiFormat        = DISPLAY_HANDOFF_DSI_FMT_RGB888;
+      Display->Handoff.DsiMode          = DISPLAY_HANDOFF_DSI_MODE_NON_BURST;
+      Display->Handoff.DsiInitSeqBytes  = DsiRes.InitSeqBytes;
+      CopyMem (Display->Handoff.DsiInitSeq, DsiRes.InitSeq, DsiRes.InitSeqBytes);
+
+      Display->DevicePath.Vendor.Header.Type    = HARDWARE_DEVICE_PATH;
+      Display->DevicePath.Vendor.Header.SubType = HW_VENDOR_DP;
+      SetDevicePathNodeLength (&Display->DevicePath.Vendor, sizeof (Display->DevicePath.Vendor));
+      CopyGuid (&Display->DevicePath.Vendor.Guid, &gEfiCallerIdGuid);
+      SetDevicePathEndNode (&Display->DevicePath.End);
+
+      Handle = NULL;
+      Status = gBS->InstallMultipleProtocolInterfaces (
+                      &Handle,
+                      &gEfiGraphicsOutputProtocolGuid,
+                      &Display->Gop,
+                      &gEfiDevicePathProtocolGuid,
+                      &Display->DevicePath,
+                      &gDisplayHandoffProtocolGuid,
+                      &Display->Handoff,
+                      NULL
+                      );
+      DEBUG ((DEBUG_INFO, "Sun60iDisplay: DSI0 %ux%u, framebuffer 0x%lx: %r\n", DsiRes.HActive, DsiRes.VActive,
+        (UINT64)(UINTN)Fb, Status));
+      return;
+    }
+  }
+
+UseHdmi:
   Mode = PickMode (Display);
 
   //
@@ -648,6 +748,48 @@ HdmiReady (
     (UINT64)(UINTN)Fb, Status));
 }
 
+STATIC VOID     *mOverlaysReadyReg;
+STATIC BOOLEAN  mDisplayScheduled;
+
+STATIC
+VOID
+EFIAPI
+OnOverlaysReady (
+  IN EFI_EVENT  Event,
+  IN VOID       *Context
+  )
+{
+  STATIC CONST CHAR8 *CONST  Hdmi[] = { "allwinner,sunxi-hdmi", NULL };
+  VOID                       *Fdt;
+  VOID                       *Dummy;
+  INT32                      Node;
+
+  if (mDisplayScheduled) {
+    return;
+  }
+
+  if (EFI_ERROR (gBS->LocateProtocol (&gFdtOverlaysReadyProtocolGuid, NULL, &Dummy))) {
+    return;
+  }
+
+  mDisplayScheduled = TRUE;
+  if (Event != NULL) {
+    gBS->CloseEvent (Event);
+  }
+
+  Fdt = FdtHelperGetHobFdt ();
+  if (Fdt == NULL) {
+    return;
+  }
+
+  Node = FdtHelperFindCompatible (Fdt, -1, Hdmi, NULL);
+  if ((Node < 0) || !FdtHelperIsAvailable (Fdt, Node)) {
+    return;
+  }
+
+  (VOID)FdtDeviceWhenReady (Fdt, Node, HdmiReady, NULL);
+}
+
 EFI_STATUS
 EFIAPI
 Sun60iDisplayDxeEntryPoint (
@@ -655,19 +797,29 @@ Sun60iDisplayDxeEntryPoint (
   IN EFI_SYSTEM_TABLE  *SystemTable
   )
 {
-  STATIC CONST CHAR8 *CONST  Hdmi[] = { "allwinner,sunxi-hdmi", NULL };
-  VOID                       *Fdt;
-  INT32                      Node;
+  VOID        *Dummy;
+  EFI_EVENT   Event;
+  EFI_STATUS  Status;
 
-  Fdt = FdtHelperGetHobFdt ();
-  if (Fdt == NULL) {
+  if (FdtHelperGetHobFdt () == NULL) {
     return EFI_NOT_FOUND;
   }
 
-  Node = FdtHelperFindCompatible (Fdt, -1, Hdmi, NULL);
-  if ((Node < 0) || !FdtHelperIsAvailable (Fdt, Node)) {
-    return EFI_NOT_FOUND;
+  if (!EFI_ERROR (gBS->LocateProtocol (&gFdtOverlaysReadyProtocolGuid, NULL, &Dummy))) {
+    OnOverlaysReady (NULL, NULL);
+    return EFI_SUCCESS;
   }
 
-  return FdtDeviceWhenReady (Fdt, Node, HdmiReady, NULL);
+  Status = gBS->CreateEvent (EVT_NOTIFY_SIGNAL, TPL_CALLBACK, OnOverlaysReady, NULL, &Event);
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+
+  Status = gBS->RegisterProtocolNotify (&gFdtOverlaysReadyProtocolGuid, Event, &mOverlaysReadyReg);
+  if (EFI_ERROR (Status)) {
+    gBS->CloseEvent (Event);
+    return Status;
+  }
+
+  return EFI_SUCCESS;
 }

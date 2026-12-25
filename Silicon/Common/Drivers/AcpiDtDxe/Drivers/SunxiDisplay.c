@@ -32,6 +32,13 @@ STATIC CONST CHAR8 *CONST  mDispBlocks[] = {
   "allwinner,sunxi-hdmi",
 };
 
+STATIC CONST CHAR8 *CONST  mDispDsiBlocks[] = {
+  "allwinner,tcon-top0",
+  "allwinner,tcon-lcd",
+  "allwinner,dsi0",
+  "allwinner,sunxi-dsi-combo-phy0,sun60iw2",
+};
+
 /**
   @return The handoff when it describes a takeover-ready 32-bit framebuffer,
           else NULL (with the reason logged).
@@ -84,6 +91,9 @@ DispAddBlock (
   if (EFI_ERROR (AcpiDtGetReg (Fdt, Node, 0, &Base, &Size)) || (Base > MAX_UINT32) || (Size > MAX_UINT32)) {
     return EFI_NOT_FOUND;
   }
+  if (Size < SIZE_4KB) {
+    Size = SIZE_4KB;
+  }
   AmlGenRdMemory32Fixed (Memory, TRUE, (UINT32)Base, (UINT32)Size);
   for (Index = 0; !EFI_ERROR (AcpiDtGetInterrupt (Fdt, Node, Index, &Gsiv, NULL)); Index++) {
     if (*GsivCount >= GsivMax) return EFI_BUFFER_TOO_SMALL;
@@ -101,13 +111,13 @@ DispAdd (
   IN     UINTN               Index
   )
 {
-  AML_BUFFER Device, Resources, Extra, Elements, Class;
+  AML_BUFFER Device, Resources, DsiResources, Extra, Elements, Class;
   CONST VOID *Fdt = Context->Fdt;
   CONST DISPLAY_HANDOFF_PROTOCOL *Handoff;
-  UINT32 Gsivs[8];
-  UINTN GsivCount = 0, Count = 0, Block, Irq;
+  UINT32 Gsivs[16], DsiGsivs[8];
+  UINTN GsivCount = 0, DsiGsivCount = 0, Count = 0, Block, Irq, Idx;
   INT32 Other;
-  BOOLEAN GpuInCrs;
+  BOOLEAN GpuInCrs, DsiInCrs;
   CONST CHAR8 *Hid;
   UINT8 Sta;
 
@@ -143,12 +153,43 @@ DispAdd (
   } else if (Other >= 0) {
     DEBUG ((DEBUG_WARN, "%a: %a resources cannot be described; GPU not handed over\n", __func__, DISP_GPU_COMPATIBLE));
   }
+  Handoff = DispHandoff ();
+  Sta     = (Handoff != NULL) ? 0x0F : 0x00;
+
+  DsiInCrs = FALSE;
+  if ((Handoff != NULL) && (Handoff->Revision >= DISPLAY_HANDOFF_REVISION) &&
+      ((Handoff->Capabilities & DISPLAY_HANDOFF_CAP_DSI) != 0))
+  {
+    AmlBufferInit (&DsiResources);
+    DsiGsivCount = 0;
+    DsiInCrs     = TRUE;
+    for (Block = 0; Block < ARRAY_SIZE (mDispDsiBlocks); Block++) {
+      Other = AcpiDtFindCompatible (Fdt, mDispDsiBlocks[Block]);
+      if ((Other < 0) ||
+          EFI_ERROR (DispAddBlock (Fdt, Other, &DsiResources, DsiGsivs, &DsiGsivCount, ARRAY_SIZE (DsiGsivs))))
+      {
+        DEBUG ((DEBUG_WARN, "%a: %a resources cannot be described; DSI not handed over\n", __func__, mDispDsiBlocks[Block]));
+        DsiInCrs = FALSE;
+        break;
+      }
+    }
+
+    if (DsiInCrs && (GsivCount + DsiGsivCount <= ARRAY_SIZE (Gsivs))) {
+      AmlBufferAppendBuffer (&Resources, &DsiResources);
+      for (Irq = 0; Irq < DsiGsivCount; Irq++) {
+        Gsivs[GsivCount++] = DsiGsivs[Irq];
+      }
+    } else if (DsiInCrs) {
+      DEBUG ((DEBUG_WARN, "%a: DSI interrupts overflow _CRS IRQ list; DSI not handed over\n", __func__));
+      DsiInCrs = FALSE;
+    }
+
+    AmlBufferFree (&DsiResources);
+  }
+
   for (Irq = 0; Irq < GsivCount; Irq++) {
     AmlGenRdInterrupt (&Resources, AML_RD_INT_CONSUMER, &Gsivs[Irq], 1);
   }
-
-  Handoff = DispHandoff ();
-  Sta     = (Handoff != NULL) ? 0x0F : 0x00;
 
   AmlBufferInit (&Extra);
   SunxiDsdAddCommon (&Extra, &Count, Fdt);
@@ -186,13 +227,52 @@ DispAdd (
     // modeset and DDC handoff"): only what a revision 2 producer guarantees;
     // absent properties keep the grant off.
     //
-    if (Handoff->Revision >= DISPLAY_HANDOFF_REVISION) {
+    if (Handoff->Revision >= DISPLAY_HANDOFF_REVISION_V2) {
       if (((Handoff->Capabilities & DISPLAY_HANDOFF_CAP_MODESET) != 0) && (Handoff->ReferenceClockHz != 0)) {
         SunxiDsdAddInteger (&Extra, &Count, "sunxi,display-modeset-handoff", 1);
         SunxiDsdAddInteger (&Extra, &Count, "sunxi,display-reference-clock-hz", Handoff->ReferenceClockHz);
       }
       if ((Handoff->Capabilities & DISPLAY_HANDOFF_CAP_DDC) != 0) {
         SunxiDsdAddInteger (&Extra, &Count, "sunxi,display-ddc-handoff", 1);
+      }
+    }
+    if ((Handoff->Revision >= DISPLAY_HANDOFF_REVISION) && DsiInCrs) {
+      if (Handoff->OutputKind == DISPLAY_HANDOFF_OUTPUT_DSI) {
+        SunxiDsdAddString (&Extra, &Count, "sunxi,gop-output", "dsi");
+      }
+      SunxiDsdAddInteger (&Extra, &Count, "sunxi,display-dsi-handoff", 1);
+      SunxiDsdAddInteger (&Extra, &Count, "sunxi,dsi-lanes", Handoff->DsiLanes);
+      SunxiDsdAddString (&Extra, &Count, "sunxi,dsi-format", "rgb888");
+      SunxiDsdAddString (
+        &Extra,
+        &Count,
+        "sunxi,dsi-mode",
+        (Handoff->DsiMode == DISPLAY_HANDOFF_DSI_MODE_NON_BURST) ? "non-burst" : "burst"
+        );
+
+      AmlBufferInit (&Elements);
+      AmlGenInteger (&Elements, Handoff->PixelClockHz);
+      AmlGenInteger (&Elements, Handoff->HActive);
+      AmlGenInteger (&Elements, Handoff->HFrontPorch);
+      AmlGenInteger (&Elements, Handoff->HSync);
+      AmlGenInteger (&Elements, Handoff->HBackPorch);
+      AmlGenInteger (&Elements, Handoff->VActive);
+      AmlGenInteger (&Elements, Handoff->VFrontPorch);
+      AmlGenInteger (&Elements, Handoff->VSync);
+      AmlGenInteger (&Elements, Handoff->VBackPorch);
+      AmlGenInteger (&Elements, Handoff->Flags);
+      AmlGenInteger (&Elements, Handoff->Vic);
+      SunxiDsdAddPackage (&Extra, &Count, "sunxi,dsi-timing", &Elements, 11);
+      AmlBufferFree (&Elements);
+
+      if ((Handoff->DsiInitSeqBytes > 0) && (Handoff->DsiInitSeqBytes <= DISPLAY_HANDOFF_MAX_INIT_SEQ)) {
+        AmlBufferInit (&Elements);
+        for (Idx = 0; Idx < Handoff->DsiInitSeqBytes; Idx++) {
+          AmlGenInteger (&Elements, Handoff->DsiInitSeq[Idx]);
+        }
+
+        SunxiDsdAddPackage (&Extra, &Count, "sunxi,dsi-init-seq", &Elements, Handoff->DsiInitSeqBytes);
+        AmlBufferFree (&Elements);
       }
     }
   }
