@@ -361,9 +361,22 @@ RtcCheckBootTime (
     Epoch += (INT64)Time.TimeZone * SEC_PER_MIN;
   }
 
+  //
+  // SetTime () keeps the time zone in a variable. The OS writes local time
+  // through the ACPI time device (_SRT) and does not update that variable:
+  // with UTC stored there, the next boot takes the local time for UTC.
+  //
+  Minimum.TimeZone = EFI_UNSPECIFIED_TIMEZONE;
   if (Epoch < (INT64)EfiTimeToEpoch (&Minimum)) {
     Status = Runtime->SetTime (&Minimum);
-    DEBUG ((DEBUG_WARN, "%a: RTC too early, setting 2026-12-01 00:00 UTC: %r\n", __func__, Status));
+    DEBUG ((DEBUG_WARN, "%a: RTC too early, setting 2026-12-01 00:00: %r\n", __func__, Status));
+  } else if (Time.TimeZone == 0) {
+    //
+    // Earlier firmware stored UTC with the time above.
+    //
+    Time.TimeZone = EFI_UNSPECIFIED_TIMEZONE;
+    Status        = Runtime->SetTime (&Time);
+    DEBUG ((DEBUG_WARN, "%a: the RTC holds local time, clearing the UTC time zone: %r\n", __func__, Status));
   }
 }
 

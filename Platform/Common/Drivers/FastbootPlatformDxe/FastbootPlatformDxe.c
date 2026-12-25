@@ -76,6 +76,26 @@ DiskKind (
   return "disk";
 }
 
+/**
+  GPT partition name (UTF-16, not terminated at full length) to ASCII, for
+  the Fastboot protocol. Anything else becomes '?'.
+**/
+STATIC
+VOID
+CopyPartitionName (
+  IN  CONST CHAR16  *Name,
+  OUT CHAR8         *Ascii
+  )
+{
+  UINTN  Index;
+
+  for (Index = 0; (Index < NAME_MAX_LENGTH) && (Name[Index] != L'\0'); Index++) {
+    Ascii[Index] = ((Name[Index] >= 0x20) && (Name[Index] < 0x7F)) ? (CHAR8)Name[Index] : '?';
+  }
+
+  Ascii[Index] = '\0';
+}
+
 STATIC
 EFI_STATUS
 FastbootPlatformInit (
@@ -117,7 +137,7 @@ FastbootPlatformInit (
     Part->Handle = Handles[Index];
     Part->Disk   = DiskKind (DevicePathFromHandle (Handles[Index]));
     Part->Size   = MultU64x32 (BlockIo->Media->LastBlock + 1, BlockIo->Media->BlockSize);
-    UnicodeStrnToAsciiStrS (Info->Info.Gpt.PartitionName, NAME_MAX_LENGTH, Part->Name, sizeof (Part->Name), NULL);
+    CopyPartitionName (Info->Info.Gpt.PartitionName, Part->Name);
     if (Part->Name[0] != '\0') {
       mPartitionCount++;
     }

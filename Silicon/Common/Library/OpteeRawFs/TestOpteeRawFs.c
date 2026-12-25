@@ -19,10 +19,16 @@ static uint8_t disk[AREA_BLOCKS * RAWFS_BLOCK];
 static long writes_left = -1;     /* < 0: no power loss */
 static int torn;                  /* the failing write lands half a block */
 
+static int read_errors[2];        /* table copies: reads left to fail, < 0: all */
+
 static int dev_read(void *ctx, uint32_t lba, uint32_t count, void *buf)
 {
   (void)ctx;
   if (lba + count > AREA_BLOCKS) return -1;
+  if (lba < 2 && read_errors[lba] != 0) {
+    if (read_errors[lba] > 0) read_errors[lba]--;
+    return -1;
+  }
   memcpy(buf, disk + (size_t)lba * RAWFS_BLOCK, (size_t)count * RAWFS_BLOCK);
   return 0;
 }
@@ -228,9 +234,25 @@ int main(void)
     srand(seed + 1u);
   }
 
-  /* a corrupted newest copy falls back to the other one */
+  /* read errors: a passing one loses nothing, a lasting one falls back */
   CHECK(rawfs_mount(&fs, &dev, AREA_BLOCKS, 0) == RAWFS_OK);
   const uint32_t live = fs.slot;
+  read_errors[live] = 1;
+  CHECK(rawfs_mount(&fs2, &dev, AREA_BLOCKS, 0) == RAWFS_OK && fs2.slot == live);
+  CHECK(read_errors[live] == 0);
+  read_errors[live] = -1;
+  CHECK(rawfs_mount(&fs2, &dev, AREA_BLOCKS, 0) == RAWFS_OK && fs2.slot == (live ^ 1u));
+  /* no readable table is an error, not a blank area, and is never formatted */
+  static uint8_t image[sizeof(disk)];
+  memcpy(image, disk, sizeof(disk));
+  read_errors[live ^ 1u] = -1;
+  CHECK(rawfs_mount(&fs2, &dev, AREA_BLOCKS, 0) == RAWFS_EIO);
+  CHECK(rawfs_mount(&fs2, &dev, AREA_BLOCKS, 1) == RAWFS_EIO);
+  CHECK(memcmp(image, disk, sizeof(disk)) == 0);
+  read_errors[0] = read_errors[1] = 0;
+
+  /* a corrupted newest copy falls back to the other one */
+  CHECK(rawfs_mount(&fs, &dev, AREA_BLOCKS, 0) == RAWFS_OK && fs.slot == live);
   memcpy(saved, model, sizeof(model));
   disk[(size_t)live * RAWFS_BLOCK + 100] ^= 0xFF;
   CHECK(rawfs_mount(&fs2, &dev, AREA_BLOCKS, 0) == RAWFS_OK && fs2.slot == (live ^ 1u));

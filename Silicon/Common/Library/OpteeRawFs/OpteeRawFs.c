@@ -6,7 +6,8 @@
 
 #include "OpteeRawFsPort.h"
 
-#define FIRST_DATA  2u
+#define FIRST_DATA        2u
+#define RAWFS_READ_TRIES  3
 
 RAWFS_STATIC_ASSERT(sizeof(RAWFS_ENTRY) == 60, "RAWFS_ENTRY layout");
 RAWFS_STATIC_ASSERT(sizeof(RAWFS_TABLE) <= RAWFS_BLOCK, "table fits one block");
@@ -82,11 +83,18 @@ int rawfs_mount(RAWFS *fs, const RAWFS_DEV *dev, uint32_t blocks, int format)
   memset(fs, 0, sizeof(*fs));
   fs->dev = *dev;
   RAWFS_TABLE copy[2];
-  int ok[2];
+  int ok[2], unreadable = 0;
   for (uint32_t s = 0; s < 2; s++) {
-    ok[s] = fs->dev.read(fs->dev.ctx, s, 1, fs->buf) == 0;
+    /* The copy that fails to read may be the newer one, and going on with
+     * the other drops the last commit: do so only if it stays unreadable. */
+    int r = -1;
+    for (int tries = 0; r != 0 && tries < RAWFS_READ_TRIES; tries++) {
+      r = fs->dev.read(fs->dev.ctx, s, 1, fs->buf);
+    }
+    ok[s] = 0;
+    if (r != 0) { unreadable = 1; continue; }
     memcpy(&copy[s], fs->buf, sizeof(copy[s]));
-    ok[s] = ok[s] && table_valid(&copy[s], blocks);
+    ok[s] = table_valid(&copy[s], blocks);
   }
   int pick = -1;
   if (ok[0] && ok[1]) pick = (int32_t)(copy[1].generation - copy[0].generation) > 0 ? 1 : 0;
@@ -97,6 +105,7 @@ int rawfs_mount(RAWFS *fs, const RAWFS_DEV *dev, uint32_t blocks, int format)
     fs->slot = (uint32_t)pick;
     return RAWFS_OK;
   }
+  if (unreadable) return RAWFS_EIO;   /* not "no table": never format this */
   if (!format) return RAWFS_ENOENT;
 
   memset(&fs->t, 0, sizeof(fs->t));

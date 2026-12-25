@@ -33,6 +33,7 @@
   EmbeddedPkg/EmbeddedPkg.dec
   MdeModulePkg/MdeModulePkg.dec
   MdePkg/MdePkg.dec
+  Platform/Common/PlatformCommonPkg.dec
   ShellPkg/ShellPkg.dec
 
 [LibraryClasses]
@@ -51,6 +52,9 @@
   UefiBootServicesTableLib
   UefiLib
   UefiRuntimeServicesTableLib
+
+[FeaturePcd]
+  gPlatformCommonPkgTokenSpaceGuid.PcdStartExternalDrivers
 
 [FixedPcd]
   gArmTokenSpaceGuid.PcdUefiShellDefaultBootEnable

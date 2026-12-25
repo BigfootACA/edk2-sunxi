@@ -89,8 +89,8 @@
   VariablePolicyHelperLib|MdeModulePkg/Library/VariablePolicyHelperLib/VariablePolicyHelperLib.inf
 
   # UEFI Secure Boot. Authenticated variables are verified in
-  # StMM (VariableStandaloneMm links AuthVariableLib); without OP-TEE StMM
-  # (CM-A7) the RAM store has AuthVariableLibNull and stays in setup mode.
+  # StMM (VariableStandaloneMm links AuthVariableLib); without OP-TEE StMM,
+  # the RAM store has AuthVariableLibNull and stays in setup mode.
   # The FV contains public defaults for PK/KEK/db. Enrollment is explicit.
   PlatformSecureLib|SecurityPkg/Library/PlatformSecureLibNull/PlatformSecureLibNull.inf
   PlatformPKProtectionLib|SecurityPkg/Library/PlatformPKProtectionLibVarPolicy/PlatformPKProtectionLibVarPolicy.inf
@@ -149,6 +149,12 @@
   OpteeRawFsLib|Silicon/Common/Library/OpteeRawFs/OpteeRawFsLib.inf
   OpteeSupplicantLib|Silicon/Common/Library/OpteeSupplicantLib/OpteeSupplicantLib.inf
 
+[LibraryClasses.common.UEFI_DRIVER]
+  # TLS and iSCSI: random numbers from EFI_RNG_PROTOCOL, not from the timer.
+  # These modules wait for the protocol. The DXE_DRIVER users of BaseCryptLib
+  # only hash and verify and must start without it, so they keep the default.
+  RngLib|MdePkg/Library/DxeRngLib/DxeRngLib.inf
+
 [LibraryClasses.common.DXE_RUNTIME_DRIVER]
   MemoryAllocationLib|MdePkg/Library/UefiMemoryAllocationLib/UefiMemoryAllocationLib.inf
   ReportStatusCodeLib|MdeModulePkg/Library/RuntimeDxeReportStatusCodeLib/RuntimeDxeReportStatusCodeLib.inf
@@ -163,6 +169,9 @@
 
 [BuildOptions]
   GCC:RELEASE_*_*_CC_FLAGS = -DMDEPKG_NDEBUG
+  # Generate /__symbols__ and phandles on labeled nodes so runtime .dtbo
+  # overlays can resolve targets and references cleanly.
+  *_*_*_DTC_FLAGS          = -@
 
 [BuildOptions.common.EDKII.DXE_RUNTIME_DRIVER]
   GCC:*_*_AARCH64_DLINK_FLAGS = -z common-page-size=0x10000
@@ -174,6 +183,10 @@
   # VariableSmmRuntimeDxe: no runtime cache (it needs a HOB from PEI, which
   # this PEI-less platform has not); every access goes to StMM.
   gEfiMdeModulePkgTokenSpaceGuid.PcdEnableVariableRuntimeCache|FALSE
+!ifdef ACPI_DT_DXE_ON_DISK
+  # AcpiDtDxe is not in the FV (PlatformCommon.fdf.inc): start it from a disk.
+  gPlatformCommonPkgTokenSpaceGuid.PcdStartExternalDrivers|TRUE
+!endif
 
 [PcdsFixedAtBuild.common]
   # Default BDS behaviour: boot the disks (\EFI\BOOT\BOOTAA64.EFI, platform
@@ -240,7 +253,8 @@
 
 [PcdsDynamicDefault.common]
   gEfiMdePkgTokenSpaceGuid.PcdPlatformBootTimeOut|3
-  gEfiSecurityPkgTokenSpaceGuid.PcdTcg2HashAlgorithmBitmap|0
+  # What Tcg2Dxe, the only HashLib user, links (SHA-1, SHA-256, SHA-384); another start value logs a false mismatch.
+  gEfiSecurityPkgTokenSpaceGuid.PcdTcg2HashAlgorithmBitmap|0x7
   gEfiSecurityPkgTokenSpaceGuid.PcdTpm2AcpiTableLaml|0
   gEfiSecurityPkgTokenSpaceGuid.PcdTpm2AcpiTableLasa|0
   # TPM 2.0 (the fTPM behind Tpm2DeviceLibOpteeCrb); the default (none) makes Tcg2Dxe exit.

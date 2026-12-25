@@ -1027,6 +1027,10 @@ BootDiscoveryPolicyHandler (
 // the first copy found is started. They run before ReadyToBoot, which is
 // when AcpiDtDxe builds its tables.
 //
+// Any attached disk can supply such a driver, and without Secure Boot
+// nothing authenticates it: only ACPI_DT_DXE_ON_DISK builds, which have no
+// AcpiDtDxe in the volume, look for them (PcdStartExternalDrivers).
+//
 STATIC CONST CHAR16  *mExternalDrivers[] = {
   L"\\EFI\\edk2-sunxi\\AcpiDtDxe.efi",
 };
@@ -1132,8 +1136,7 @@ StartExternalDriver (
 
 /**
   Start the DXE drivers that live on a disk instead of the firmware volume.
-  The storage controllers are connected first: the default boot discovery
-  policy is minimal, so no file system exists yet at this point.
+  The storage controllers must be connected already.
 **/
 STATIC
 VOID
@@ -1145,8 +1148,6 @@ StartExternalDrivers (
   EFI_HANDLE  *Handles;
   UINTN       Count;
   UINTN       Index;
-
-  EfiBootManagerConnectAll ();
 
   Status = gBS->LocateHandleBuffer (ByProtocol, &gEfiSimpleFileSystemProtocolGuid, NULL, &Count, &Handles);
   if (EFI_ERROR (Status)) {
@@ -1238,7 +1239,16 @@ PlatformBootManagerAfterConsole (
   //
   HandleCapsules ();
 
-  StartExternalDrivers ();
+  //
+  // The default boot discovery policy is minimal, so nothing has connected
+  // the disks yet: Fastboot, the USB storage device, the Shell and the
+  // external drivers expect them.
+  //
+  EfiBootManagerConnectAll ();
+
+  if (FeaturePcdGet (PcdStartExternalDrivers)) {
+    StartExternalDrivers ();
+  }
 
   //
   // Register UEFI Shell, inactive as in ArmPkg: BDS boots the disks; the

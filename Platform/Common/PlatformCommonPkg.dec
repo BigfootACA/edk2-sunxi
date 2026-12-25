@@ -13,3 +13,12 @@
 
 [Includes]
   DeviceTree
+
+[Guids]
+  gPlatformCommonPkgTokenSpaceGuid = { 0x5b1c3a0e, 0x8a5d, 0x4f0b, { 0x9c, 0x5e, 0x2d, 0x41, 0x7e, 0x96, 0xb3, 0x18 } }
+
+[PcdsFeatureFlag]
+  ## Start the DXE drivers found under \EFI\edk2-sunxi\ on any attached disk
+  #  at every boot. Only for ACPI_DT_DXE_ON_DISK builds: whoever can attach
+  #  a disk can then run code in the firmware, unless Secure Boot is on.
+  gPlatformCommonPkgTokenSpaceGuid.PcdStartExternalDrivers|FALSE|BOOLEAN|0x00000001
