@@ -15,7 +15,7 @@ The Allwinner A733 (`sun60iw2`) port retains the vendor `BOOT0`, `BL31`, and `SC
 
 Automated rolling development firmware builds are published on GitHub Releases:
 
-- **Latest rolling dev build**: [GitHub Releases (`dev`)](https://github.com/BigfootACA/edk2-sunxi/releases/tag/dev) (`edk2-radxa-cubie-a7z-<YY.MM.DD.NN>.7z`, `edk2-radxa-cm-a7-<YY.MM.DD.NN>.7z`, and `.sha256` checksums — each `.7z` includes complete `RELEASE/` and `DEBUG/` targets with OP-TEE BL32 embedded in `boot_package.fex` and `sd.img`/`emmc.img`/`ufs.img`/`spinor.img`)
+- **Latest rolling dev build**: [GitHub Releases (`dev`)](https://github.com/BigfootACA/edk2-sunxi/releases/tag/dev) (`edk2-radxa-cubie-a7z-<YY.MM.DD.NN>.7z`, `edk2-radxa-cm-a7-<YY.MM.DD.NN>.7z`, `edk2-radxa-cubie-a7a-<YY.MM.DD.NN>.7z`, and `.sha256` checksums — each `.7z` includes complete `RELEASE/` and `DEBUG/` targets with OP-TEE BL32 embedded in `boot_package.fex` and `sd.img`/`emmc.img`/`ufs.img`/`spinor.img`)
 - **All releases**: [GitHub Releases](https://github.com/BigfootACA/edk2-sunxi/releases)
 
 For USB FEL booting, safe firmware flashing, and disk offset instructions, see the **[Firmware Installation Guide](docs/en/install.md)**.
@@ -28,6 +28,7 @@ For USB FEL booting, safe firmware flashing, and disk offset instructions, see t
 |---|---|---|---|
 | **Radxa Cubie A7Z** (`sun60iw2`) | `radxa-cubie-a7z` | Allwinner A733 (2× A76 + 6× A55), 4 GiB LPDDR5, UFS, microSD, HDMI, USB-C | ✅ Boots Windows 11 ARM64 (EL2 / Hyper-V) |
 | **Radxa CM-A7** (`sun60iw2`) | `radxa-cm-a7` | Allwinner A733, 8 GiB CXMT LPDDR5 (`dram_para2`), eMMC, CM5-compatible carrier | ✅ Boots Windows 11 ARM64 |
+| **Radxa Cubie A7A** (`sun60iw2`) | `radxa-cubie-a7a` | Allwinner A733, 12 GiB LPDDR5, UFS, GMAC Ethernet, HDMI, USB-C, MIPI CSI | 🚧 Boots Windows 11 ARM64 (bring-up in progress) |
 | **sun55i / sun65i / sun50i** | — | A523/A527/T527, A333/T536, H616/H618 | ⏳ Planned (common `Silicon/Common` & `AcpiDtDxe` architecture ready) |
 
 > **Development firmware:** Verify your board and memory variant before flashing. The CM-A7 target adapts the Cubie A7Z `BOOT0` using the `dram_para2` table selected in [configs/radxa-cm-a7.conf](configs/radxa-cm-a7.conf). Other DRAM variants require matching vendor parameters. Although packaging generates images for all configured media (`sd`, `emmc`, `ufs`, `spinor`), image generation alone does not imply every boot path was tested on every board variant.
@@ -44,14 +45,14 @@ Legend: ✅ Board-verified on A733 (A7Z / CM-A7) · 🚧 In progress / partially
 | **ACPI & Device Tree (`AcpiDtDxe`)** | `AcpiDtDxe` (30+ generator modules) | Runtime DT-to-ACPI generation (`FADT`, `MADT`, `GTDT`, `MCFG`, `SPCR`, `DBG2`, `TPM2`, `CSRT`, `PPTT`, `DSDT`), `ACPI\RADXA001`–`RADXAA00` IP blocks + `_DSD`, `ACPI000E` RTC, 6 thermal zones (`_PSV`/`_CRT`) | ✅ | [Status Matrix](docs/en/status/acpi-dt.md) |
 | **Storage, PCIe & USB** | `Sun60iUfsGlueDxe`, `DwUfsPhyLib`, `SunxiSmhcDxe`, `SunxiPcieDxe`, `DwUsb3Dxe`, `Sun60iComboPhyDxe`, `InventraUsbDxe`, `TcpciDxe`, `FastbootPlatformDxe` | UFS boot (A7Z), SD/eMMC boot (CM-A7/A7Z; 1.8 V UHS-I/HS200 tuning ongoing), PCIe ECAM + NVMe, DWC3 USB3, MUSB OTG/Fastboot/UMS, Type-C TCPCI | 🚧 | [Status Matrix](docs/en/status/storage-usb-pcie.md) |
 | **Display, Buses, Power & Network** | `Sun60iDisplayDxe`, `DwHdmiLib`, `AxpRegulatorDxe`, `SunxiTwiDxe`, `SunxiPwmDxe`, `SunxiGmacDxe`, `SunxiRtcLib`, `SunxiScpDxe` | DE352 + DW HDMI GOP framebuffer handoff, AXP8191 PMIC regulators, TWI/I2C, PWM, RTC (`ACPI000E`), SCP mailbox, GMAC Ethernet | ✅ | [Status Matrix](docs/en/status/display-peripherals.md) |
-| **Security, OP-TEE, fTPM & Capsule** | `OpteeStmmDxe`, `OpteeRawFsLib`, `Tpm2DeviceLibOpteeCrb`, `SunxiStandaloneMm`, `SunxiBootPackageFmpDeviceLib`, `SecureBootKeys` | Optional OP-TEE BL32 (StMM persistent NV variables + MS reference fTPM 2.0 CRB verified on A7Z FEL), Secure Boot default keys (no auto-enroll), experimental FMP/ESRT Capsule-on-Disk | 🚧 | [Status Matrix](docs/en/status/security-optee.md) |
+| **Security, OP-TEE, fTPM & Capsule** | `OpteeStmmDxe`, `OpteeRawFsLib`, `Tpm2DeviceLibOpteeCrb`, `SunxiStandaloneMm`, `SunxiBootPackageFmpDeviceLib`, `SecureBootKeys` | OP-TEE BL32, built in by default (StMM persistent NV variables + MS reference fTPM 2.0 CRB verified on A7Z FEL), Secure Boot default keys (no auto-enroll), experimental FMP/ESRT Capsule-on-Disk | 🚧 | [Status Matrix](docs/en/status/security-optee.md) |
 | **Packaging, Flashing & Recovery** | `build.sh`, `sunxi_fd_post.py`, `sunxi_package.py`, `sunxi_media.py`, `flash.sh`, `sunxi_capsule.py`, `tools/fel/` | Automated FD post-processing, TOC1 `boot_package.fex` builder/verifier (3.5 MiB window), raw media & safe offset flasher, USB FEL loader, 78 unit tests | ✅ | [Status Matrix](docs/en/status/tooling-media.md) |
 
 ---
 
 ## Build on Linux
 
-Install Git, Bash, GNU Make, a native C/C++ toolchain, AArch64 GNU cross tools (`aarch64-linux-gnu-gcc` and binutils), Python 3, `patch`, `dtc`, `iasl`, `nasm`, `uuid-dev`, `curl`, `tar`, and `xz`. Run from the repository root:
+Install Git, Bash, GNU Make, a native C/C++ toolchain, AArch64 GNU cross tools (`aarch64-linux-gnu-gcc` and binutils), Python 3, `patch`, `dtc`, `iasl`, `nasm`, `uuid-dev`, `libssl-dev`, `curl`, `tar`, `xz`, and the Python modules `cryptography`, `pycryptodome`, and `pyelftools` (Debian: `python3-cryptography python3-pycryptodome python3-pyelftools`; `libssl-dev` and these modules are for OP-TEE). Run from the repository root:
 
 ```sh
 git submodule update --init
@@ -59,6 +60,7 @@ git -C edk2 submodule update --init
 ./build.sh -l
 ./build.sh -d radxa-cubie-a7z -r RELEASE -j "$(nproc)"
 ./build.sh -d radxa-cm-a7 -r RELEASE -j "$(nproc)"
+./build.sh -d radxa-cubie-a7a -r RELEASE -j "$(nproc)"
 ```
 
 - Default build target is `DEBUG` (`DEBUG` and `RELEASE` share `out/<board>/`).

@@ -58,7 +58,7 @@ python3 "$out/fel/sunxi_fel_boot.py" \
 Once `edk2-sunxi` boots via FEL:
 
 1. Open **USB Storage Device** in UEFI (press hotkey `m` during boot, select **USB Storage Device** in the UEFI Boot Manager, or run `UsbStorageDeviceApp` from the UEFI Shell) and export the target onboard disk (UFS / eMMC / SD) to the host.
-2. On the Linux host, write `BOOT0` and `boot_package.fex` safely to the exported block device using `flash.sh` (it writes only the two firmware slots and leaves any existing GPT table and partitions intact):
+2. On the Linux host, write `BOOT0` and `boot_package.fex` safely to the exported block device using `flash.sh` (it writes only the two firmware slots and leaves the partition table and the partitions intact; a disk with a partition or a mounted file system in the way is refused):
 
 ```sh
 sudo bash "$out/flash.sh" ufs /dev/sdX "$out"   # or: emmc / sd

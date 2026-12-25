@@ -1,13 +1,14 @@
-# Building the optional A7Z OP-TEE payload
+# Building the OP-TEE payload by hand
 
 > English | [中文](../zh/optee.md)
 
 Back to [README](../../README.md).
 
-The standard [firmware build](../../README.md) produces a boot package
-containing BL31, SCP and the UEFI FD. The optional BL32 payload described
-here combines OP-TEE, the Microsoft reference fTPM trusted application
-and an EDK II StandaloneMM (StMM) image for UEFI variables.
+The standard [firmware build](../../README.md) builds this BL32 payload and
+puts it into the boot package (`./build.sh --no-optee` leaves it out). The
+steps below build it alone. It combines OP-TEE, the Microsoft reference fTPM
+trusted application and an EDK II StandaloneMM (StMM) image for UEFI
+variables.
 
 The [A7Z device tree](../../Platform/Radxa/CubieA7Z/DeviceTree/radxa-cubie-a7z-uefi.dts)
 uses a 512 KiB raw area on UFS LU0, from 15.5 MiB inclusive to 16 MiB

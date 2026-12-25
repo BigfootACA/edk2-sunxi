@@ -15,7 +15,7 @@
 
 每次提交会自动通过 GitHub Actions 构建并发布滚动开发版固件包：
 
-- **最新滚动开发版**：[GitHub Releases (`dev`)](https://github.com/BigfootACA/edk2-sunxi/releases/tag/dev)（`edk2-radxa-cubie-a7z-<YY.MM.DD.NN>.7z`、`edk2-radxa-cm-a7-<YY.MM.DD.NN>.7z` 及 `.sha256` 校验文件，每个 `.7z` 均同时包含完整的 `RELEASE/` 与 `DEBUG/` 全部 target，且 `boot_package.fex` 与 `sd.img`/`emmc.img`/`ufs.img`/`spinor.img` 已内嵌 OP-TEE BL32）
+- **最新滚动开发版**：[GitHub Releases (`dev`)](https://github.com/BigfootACA/edk2-sunxi/releases/tag/dev)（`edk2-radxa-cubie-a7z-<YY.MM.DD.NN>.7z`、`edk2-radxa-cm-a7-<YY.MM.DD.NN>.7z`、`edk2-radxa-cubie-a7a-<YY.MM.DD.NN>.7z` 及 `.sha256` 校验文件，每个 `.7z` 均同时包含完整的 `RELEASE/` 与 `DEBUG/` 全部 target，且 `boot_package.fex` 与 `sd.img`/`emmc.img`/`ufs.img`/`spinor.img` 已内嵌 OP-TEE BL32）
 - **全部发布版本**：[GitHub Releases](https://github.com/BigfootACA/edk2-sunxi/releases)
 
 完整的 USB FEL 引导、安全槽位刷写与磁盘偏移说明请参阅 **[固件安装指南](docs/zh/install.md)**。
@@ -28,6 +28,7 @@
 |---|---|---|---|
 | **Radxa Cubie A7Z**（`sun60iw2`） | `radxa-cubie-a7z` | 全志 A733（2× A76 + 6× A55），4 GiB LPDDR5，UFS，microSD，HDMI，USB-C | ✅ 已启动 Windows 11 ARM64（EL2 / Hyper-V） |
 | **Radxa CM-A7**（`sun60iw2`） | `radxa-cm-a7` | 全志 A733，8 GiB CXMT LPDDR5（`dram_para2`），eMMC，CM5 兼容底板 | ✅ 已启动 Windows 11 ARM64 |
+| **Radxa Cubie A7A**（`sun60iw2`） | `radxa-cubie-a7a` | 全志 A733，12 GiB LPDDR5，UFS，GMAC 有线网卡，HDMI，USB-C，MIPI CSI | 🚧 已启动 Windows 11 ARM64（适配推进中） |
 | **sun55i / sun65i / sun50i** | — | A523/A527/T527、A333/T536、H616/H618 | ⏳ 规划中（通用 `Silicon/Common` 与 `AcpiDtDxe` 框架已就绪） |
 
 > **开发阶段固件提示：** 刷写前请务必核对板型与内存颗粒版本。CM-A7 构建复用 Cubie A7Z 的 `BOOT0`，并按 [configs/radxa-cm-a7.conf](configs/radxa-cm-a7.conf) 注入 `dram_para2` 内存参数；其他内存版本需匹配对应厂商参数段。构建脚本会为配置中的所有介质生成镜像（`sd`/`emmc`/`ufs`/`spinor`），但生成镜像本身不代表每块板子的每种启动介质都已实机验证。
@@ -44,14 +45,14 @@
 | **ACPI 与设备树生成器（`AcpiDtDxe`）** | `AcpiDtDxe`（30+ 生成器模块） | 运行期 DT→ACPI 表生成（`FADT`、`MADT`、`GTDT`、`MCFG`、`SPCR`、`DBG2`、`TPM2`、`CSRT`、`PPTT`、`DSDT`）、`ACPI\RADXA001`–`RADXAA00` IP 块与 `_DSD`、`ACPI000E` RTC、6 温区（含 `_PSV`/`_CRT`） | ✅ | [状态矩阵](docs/zh/status/acpi-dt.md) |
 | **存储、PCIe 与 USB** | `Sun60iUfsGlueDxe`、`DwUfsPhyLib`、`SunxiSmhcDxe`、`SunxiPcieDxe`、`DwUsb3Dxe`、`Sun60iComboPhyDxe`、`InventraUsbDxe`、`TcpciDxe`、`FastbootPlatformDxe` | UFS 启动（A7Z）、SD/eMMC 启动（CM-A7/A7Z；1.8 V UHS-I/HS200 调优中）、PCIe ECAM + NVMe、DWC3 USB3、MUSB OTG/Fastboot/UMS、Type-C TCPCI | 🚧 | [状态矩阵](docs/zh/status/storage-usb-pcie.md) |
 | **显示、总线、电源与网络** | `Sun60iDisplayDxe`、`DwHdmiLib`、`AxpRegulatorDxe`、`SunxiTwiDxe`、`SunxiPwmDxe`、`SunxiGmacDxe`、`SunxiRtcLib`、`SunxiScpDxe` | DE352 + DW HDMI GOP 帧缓冲交接、AXP8191 PMIC 调压器、TWI/I2C、PWM、RTC（`ACPI000E`）、SCP 邮箱、GMAC 以太网 | ✅ | [状态矩阵](docs/zh/status/display-peripherals.md) |
-| **安全、OP-TEE、fTPM 与 Capsule** | `OpteeStmmDxe`、`OpteeRawFsLib`、`Tpm2DeviceLibOpteeCrb`、`SunxiStandaloneMm`、`SunxiBootPackageFmpDeviceLib`、`SecureBootKeys` | 可选 OP-TEE BL32（StMM 持久 NV 变量 + 微软参考 fTPM 2.0 CRB，A7Z FEL 实测通过）、Secure Boot 默认公钥（不自动登记）、实验性 FMP/ESRT Capsule-on-Disk | 🚧 | [状态矩阵](docs/zh/status/security-optee.md) |
+| **安全、OP-TEE、fTPM 与 Capsule** | `OpteeStmmDxe`、`OpteeRawFsLib`、`Tpm2DeviceLibOpteeCrb`、`SunxiStandaloneMm`、`SunxiBootPackageFmpDeviceLib`、`SecureBootKeys` | OP-TEE BL32（默认内置；StMM 持久 NV 变量 + 微软参考 fTPM 2.0 CRB，A7Z FEL 实测通过）、Secure Boot 默认公钥（不自动登记）、实验性 FMP/ESRT Capsule-on-Disk | 🚧 | [状态矩阵](docs/zh/status/security-optee.md) |
 | **打包、刷写与恢复工具链** | `build.sh`、`sunxi_fd_post.py`、`sunxi_package.py`、`sunxi_media.py`、`flash.sh`、`sunxi_capsule.py`、`tools/fel/` | FD 后处理、TOC1 `boot_package.fex` 打包验签（3.5 MiB 窗口）、原始镜像与安全偏移刷写器、USB FEL 引导器、78 项主机单元测试 | ✅ | [状态矩阵](docs/zh/status/tooling-media.md) |
 
 ---
 
 ## Linux 环境构建
 
-安装 Git、Bash、GNU Make、宿主 C/C++ 工具链、AArch64 GNU 交叉工具链（`aarch64-linux-gnu-gcc` 与 binutils）、Python 3、`patch`、`dtc`、`iasl`、`nasm`、`uuid-dev`、`curl`、`tar` 与 `xz`。在仓库根目录执行：
+安装 Git、Bash、GNU Make、宿主 C/C++ 工具链、AArch64 GNU 交叉工具链（`aarch64-linux-gnu-gcc` 与 binutils）、Python 3、`patch`、`dtc`、`iasl`、`nasm`、`uuid-dev`、`libssl-dev`、`curl`、`tar`、`xz`，以及 Python 模块 `cryptography`、`pycryptodome`、`pyelftools`（Debian：`python3-cryptography python3-pycryptodome python3-pyelftools`；`libssl-dev` 与这三个模块用于构建 OP-TEE）。在仓库根目录执行：
 
 ```sh
 git submodule update --init
@@ -59,6 +60,7 @@ git -C edk2 submodule update --init
 ./build.sh -l
 ./build.sh -d radxa-cubie-a7z -r RELEASE -j "$(nproc)"
 ./build.sh -d radxa-cm-a7 -r RELEASE -j "$(nproc)"
+./build.sh -d radxa-cubie-a7a -r RELEASE -j "$(nproc)"
 ```
 
 - 默认构建模式为 `DEBUG`（`DEBUG` 与 `RELEASE` 共用 `out/<board>/` 输出目录）。

@@ -1,8 +1,8 @@
-# 构建可选的 A7Z OP-TEE 载荷（BL32）
+# 单独构建 OP-TEE 载荷（BL32）
 
 > [English](../en/optee.md) | 中文
 
-常规 [固件构建](../../README.zh.md) 生成的 `boot_package.fex` 包含 `BL31`、`SCP` 与 UEFI FD。本文档说明如何构建可选的 `BL32` 载荷（`out/optee.bin`），集成 OP-TEE 核心、微软参考 fTPM 2.0 可信应用（Early TA）以及用于持久化 UEFI 变量的 EDK II StandaloneMM（StMM）。
+常规 [固件构建](../../README.zh.md) 默认会构建该 `BL32` 载荷并放入 `boot_package.fex`（用 `./build.sh --no-optee` 可去掉）。本文档说明如何单独构建它（`out/optee.bin`）：集成 OP-TEE 核心、微软参考 fTPM 2.0 可信应用（Early TA）以及用于持久化 UEFI 变量的 EDK II StandaloneMM（StMM）。
 
 [A7Z 设备树](../../Platform/Radxa/CubieA7Z/DeviceTree/radxa-cubie-a7z-uefi.dts) 在 UFS LU0 上预留了 `15.5 MiB`（含）至 `16 MiB`（不含）的 `512 KiB` 原始存储区。启用前请确认磁盘分区未与该区间重叠（建议首个分区从 `16 MiB` 起）。该存储基于 OP-TEE REE FS，不含 RPMB 防回滚保护；清空或覆盖该区域将影响 fTPM 身份与已保存的 UEFI 变量。
 

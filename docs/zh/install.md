@@ -58,7 +58,7 @@ python3 "$out/fel/sunxi_fel_boot.py" \
 通过 FEL 成功启动 `edk2-sunxi` 后：
 
 1. 在 UEFI 中进入 **USB Storage Device** 模式（开机按热键 `m`、在 UEFI 启动菜单中选择 **USB Storage Device**，或在 UEFI Shell 运行 `UsbStorageDeviceApp`），将板载 UFS / eMMC / SD 映射为主机上的 USB 块设备。
-2. 在 Linux 主机上使用 `flash.sh` 将 `BOOT0` 与 `boot_package.fex` 写入对应槽位（仅写入这两个固件槽位，不会破坏已有 GPT 分区表与分区数据）：
+2. 在 Linux 主机上使用 `flash.sh` 将 `BOOT0` 与 `boot_package.fex` 写入对应槽位（仅写入这两个固件槽位；若有分区与槽位重叠或整盘已挂载，会拒绝写入）：
 
 ```sh
 sudo bash "$out/flash.sh" ufs /dev/sdX "$out"   # 或替换为 emmc / sd
