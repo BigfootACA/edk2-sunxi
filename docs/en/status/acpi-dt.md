@@ -26,13 +26,13 @@ Back to [README](../../../README.md).
 |---|---|---|---|---|
 | **PEP / Clocks / Resets / DVFS** | `SunxiPep.c`, `SunxiDvfs.c`, `SunxiGpuDvfs.c`, `SunxiNsi.c` | `ACPI\RADXA001` | ✅ Verified | Supplies clock/reset/power/OPP tables + NSI bandwidth tables to `sunxi_pep` |
 | **Watchdog & IOMMU** | `SunxiWdt.c`, `SunxiIommu.c` | `ACPI\RADXA020`, `RADXA030` | ✅ Verified | Primary IOMMU verified; Instance 0 partial (`VE_ENC` verified) |
-| **OP-TEE RawFS / fTPM** | `OpteeRawFs.c`, `OpteeFtpm.c` | `ACPI\RADXA040`, `MSFT0101` | ✅ Verified | Verified on A7Z (UFS LU0 rawfs); CM-A7 wired to onboard eMMC (`sdc2`) rawfs (`15.5–16 MiB`) |
-| **GPIO / I2C / UART / PWM / GPADC / LRADC** | `SunxiGpio.c`, `SunxiTwi.c`, `SunxiUart.c`, `SunxiPwm.c`, `SunxiGpadc.c`, `SunxiLradc.c` | `RADXA100`–`170`, `600` | ✅ Verified | Full `_CRS` + `_DSD` pin/bus/channel descriptors |
-| **UFS & SD/MMC** | `Ufs.c`, `SunxiMmc.c` | `RADXA200`, `RADXA210` | ✅ Verified | Drives `sunxi_dw_ufs` and `sunxi_mmc` boot storage |
+| **OP-TEE RawFS / fTPM** | `OpteeRawFs.c`, `OpteeFtpm.c` | `ACPI\RADXA040`, `MSFT0101` | ✅ Verified | Verified on A7Z (UFS LU0 rawfs); Cubie A7A uses UFS LU0 and CM-A7 uses onboard eMMC (`sdc2`) rawfs (`15.5–16 MiB`) |
+| **GPIO / I2C / UART / PWM / GPADC / LRADC / Touch** | `SunxiGpio.c`, `SunxiTwi.c`, `SunxiUart.c`, `SunxiPwm.c`, `SunxiGpadc.c`, `SunxiLradc.c` | `RADXA100`–`170`, `600`, `630` | ✅ Verified | Full `_CRS` + `_DSD` pin/bus/channel descriptors; probes Goodix GT911/GT9271 touch (`RADXA630`) live over I2C before publishing |
+| **UFS & SD/MMC** | `Ufs.c`, `SunxiMmc.c` | `RADXA200`, `RADXA210` | ✅ Verified | Drives `sunxi_dw_ufs` and `sunxi_mmc`; `Ufs.c` checks runtime UFS device presence before publishing `\_SB.UFS0` without mutating DT |
 | **USB (DWC3 / URS / Type-C / EHCI / OHCI / MUSB)** | `Usb.c`, `SunxiUsbHost.c`, `SunxiKdMusb.c` | `RADXA301`–`342` | ✅ Verified | Covers URS dual-role, TCPCI Type-C, EHCI/OHCI, MUSB |
-| **GMAC & Wireless Power** | `Sunxi.c`, `SunxiWlan.c` | `RADXA400`, `RADXA410` | ✅ Verified | Wireless power/reset verified (A7Z AIC8800); GMAC node ready |
-| **AXP PMIC / Thermal Zones / Fan** | `SunxiThs.c`, `SunxiPwm.c`, `Drivers/Cooling.h` | `RADXA500`–`512`, `TZCL`/`TZCB` | ✅ Verified | 6 thermal zones with `_PSV` (95 °C) and `_CRT` (110 °C) verified on A7Z & CM-A7 |
+| **GMAC & Wireless Power** | `SunxiGmac.c`, `SunxiWlan.c` | `RADXA400`, `RADXA410` | ✅ Verified | Wireless power/reset verified (A7Z AIC8800); `SunxiGmac.c` validates CCU gate/EQoS handoff and MAC address for `sunxi_gmac` |
+| **AXP PMIC / Thermal Zones / Fan** | `SunxiThs.c`, `SunxiPwm.c`, `Drivers/Cooling.h` | `RADXA500`–`512`, `TZCL`/`TZCB` | ✅ Verified | 6 thermal zones with `_PSV` and `_CRT` (110 °C) across A7Z, CM-A7, and Cubie A7A |
 | **RTC / IR / LEDs** | `SunxiRtc.c`, `SunxiIr.c`, `SunxiIrTx.c`, `SunxiLed.c` | `ACPI000E`, `RADXA610`–`621` | ✅ Verified | `\_SB.RTC0` Windows writeback verified; IR_TX node present (board DTS disabled) |
 | **Audio** | `SunxiAudio.c` | `RADXA700`–`730` | 🟡 Build-only | HDMI / I2S / DMIC / SPDIF ACPI descriptors generated |
-| **Display & PowerVR GPU** | `SunxiDisplay.c`, `SunxiGpuDvfs.c` | `RADXA800`–`802` | ✅ Verified | DE352 + HDMI + PowerVR BXM-4-64 + OPP/thermal integration |
-| **Cedar VE / VE2 / G2D / NPU / DI / CE** | `SunxiVe.c`, `SunxiVe2.c`, `SunxiG2d.c`, `SunxiNpu.c`, `SunxiDeinterlacer.c`, `SunxiCe.c` | `RADXA900`–`940`, `RADXAA00` | ✅ Verified | All multimedia/AI/crypto nodes verified with `windows-sunxi` drivers |
+| **Display & PowerVR GPU** | `SunxiDisplay.c`, `SunxiGpuDvfs.c` | `RADXA800`–`802` | ✅ Verified | DE352 + HDMI / MIPI-DSI GOP handoff + PowerVR BXM-4-64 + OPP/thermal integration |
+| **Cedar VE / VE2 / VIN Camera / G2D / NPU / DI / CE** | `SunxiVe.c`, `SunxiVe2.c`, `SunxiVin.c`, `SunxiG2d.c`, `SunxiNpu.c`, `SunxiDeinterlacer.c`, `SunxiCe.c` | `RADXA900`–`940`, `RADXAA00` | ✅ Verified | Multimedia/AI/crypto nodes plus live-probed MIPI CSI-2 / VIN / ISP0 / VIPP0 camera (`RADXA930`) |
