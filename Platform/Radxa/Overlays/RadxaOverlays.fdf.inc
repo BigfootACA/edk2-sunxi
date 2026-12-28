@@ -22,7 +22,9 @@
     SECTION RAW = $(WORKSPACE)/$(OUTPUT_DIRECTORY)/$(TARGET)_$(TOOL_CHAIN_TAG)/Overlays/cubie-a7z-radxa-display-10fhd.dtbo
     SECTION RAW = $(WORKSPACE)/$(OUTPUT_DIRECTORY)/$(TARGET)_$(TOOL_CHAIN_TAG)/Overlays/cubie-a7z-raspi-7inch-touchscreen.dtbo
     SECTION RAW = $(WORKSPACE)/$(OUTPUT_DIRECTORY)/$(TARGET)_$(TOOL_CHAIN_TAG)/Overlays/cubie-a7z-raspi-7inch-touchscreen-2.dtbo
+    SECTION RAW = $(WORKSPACE)/$(OUTPUT_DIRECTORY)/$(TARGET)_$(TOOL_CHAIN_TAG)/Overlays/cm-a73-rpi-cm5-io-radxa-camera-13m-214.dtbo
     SECTION RAW = $(WORKSPACE)/$(OUTPUT_DIRECTORY)/$(TARGET)_$(TOOL_CHAIN_TAG)/Overlays/cm-a73-rpi-cm5-io-radxa-camera-8m-219.dtbo
+    SECTION RAW = $(WORKSPACE)/$(OUTPUT_DIRECTORY)/$(TARGET)_$(TOOL_CHAIN_TAG)/Overlays/cm-a73-rpi-cm5-io-radxa-camera-4k-415.dtbo
     SECTION RAW = $(WORKSPACE)/$(OUTPUT_DIRECTORY)/$(TARGET)_$(TOOL_CHAIN_TAG)/Overlays/cm-a73-rpi-cm5-io-waveshare-camera-4k-415.dtbo
     SECTION RAW = $(WORKSPACE)/$(OUTPUT_DIRECTORY)/$(TARGET)_$(TOOL_CHAIN_TAG)/Overlays/cm-a73-rpi-cm5-io-raspberry-pi-7-inch-touchscreen.dtbo
     SECTION RAW = $(WORKSPACE)/$(OUTPUT_DIRECTORY)/$(TARGET)_$(TOOL_CHAIN_TAG)/Overlays/cm-a73-rpi-cm5-io-raspberry-pi-7-inch-touchscreen-2.dtbo
