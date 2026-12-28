@@ -10,6 +10,10 @@ echo "::group::Host unit tests (tools/tests)"
 python3 -I -m unittest discover -s tools/tests -v
 echo "::endgroup::"
 
+echo "::group::ACPI and board device tree tests"
+python3 -I -m unittest discover -s Silicon/Common/Drivers/AcpiDtDxe/Tests -v
+echo "::endgroup::"
+
 echo "::group::Shell syntax checks"
 for f in build.sh scripts/*.sh tools/*.sh tools/ci/*.sh; do
     [[ -f "$f" ]] || continue
