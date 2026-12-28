@@ -154,10 +154,14 @@ build -a AARCH64 -t "$TOOLCHAIN" -b "$TARGET" -n "$JOBS" \
 	"${EXTRA_ARGS[@]}"
 
 mkdir -p "$OUT"
-echo "$FIRMWARE_REVISION $FIRMWARE_VER" >"$OUT/fmp_version"
 FD=$OUT/${PLATFORM_NAME}_EFI.fd
 cp "$BUILD_DIR/FV/SUNXI_EFI.fd" "$FD"
 python3 "$ROOT/tools/sunxi_fd_post.py" check "$FD"
+# A --skip-vendor build updates the FD but leaves any old boot package.
+# Bind the revision to this FD so a later capsule cannot mix the two.
+fd_hash=$(sha256sum < "$FD")
+printf '%s %s\nfd-sha256=%s\n' "$FIRMWARE_REVISION" "$FIRMWARE_VER" "${fd_hash%% *}" >"$OUT/fmp_version.tmp"
+mv -f "$OUT/fmp_version.tmp" "$OUT/fmp_version"
 # The FV normally includes this driver. Also provide the standalone copy
 # used by builds with -D ACPI_DT_DXE_ON_DISK.
 cp "$BUILD_DIR/AARCH64/AcpiDtDxe.efi" "$OUT/AcpiDtDxe.efi"

@@ -7,6 +7,8 @@
         to the build as FIRMWARE_REVISION and writes out/<board>/fmp_version)
     sunxi_capsule.py make -d <board> [-o out.cap]
         out/<board>/boot_package.fex -> out/<board>/boot_package.cap
+        The package must contain the FD recorded in fmp_version. For an
+        independently built package, supply its revision with --fw-version.
 
 Version (UINT32: FMP/ESRT version and the EFI FirmwareRevision):
     bits 31..24 MAJOR, 23..16 MINOR of the newest vMAJOR.MINOR git tag
@@ -33,6 +35,7 @@ and resets. From the UEFI Shell:
 """
 
 import argparse
+import hashlib
 import os
 import re
 import subprocess
@@ -77,21 +80,26 @@ def fmp_version():
     return (int(m[1]) << 24) | (int(m[2]) << 16) | min(int(m[3]), 0xFFFF)
 
 
-def board_fmp_guid(board):
-    """SUNXI_FMP_GUID from the board .dsc named in configs/<board>.conf."""
+def board_setting(board, name):
     conf = os.path.join(ROOT, "configs", f"{board}.conf")
     try:
         with open(conf, encoding="utf-8") as f:
-            dsc = re.search(r"^DSC_FILE=(\S+)", f.read(), re.M)
+            match = re.search(rf"^{name}=(\S+)", f.read(), re.M)
     except FileNotFoundError:
         raise SunxiError(f"unknown board {board!r} (no {conf})") from None
-    if not dsc:
-        raise SunxiError(f"{conf}: no DSC_FILE")
-    with open(os.path.join(ROOT, dsc[1]), encoding="utf-8") as f:
+    if not match:
+        raise SunxiError(f"{conf}: no {name}")
+    return match[1]
+
+
+def board_fmp_guid(board):
+    """SUNXI_FMP_GUID from the board .dsc named in configs/<board>.conf."""
+    dsc = board_setting(board, "DSC_FILE")
+    with open(os.path.join(ROOT, dsc), encoding="utf-8") as f:
         guid = re.search(r"^\s*DEFINE\s+SUNXI_FMP_GUID\s*=\s*([0-9a-fA-F-]{36})",
                          f.read(), re.M)
     if not guid:
-        raise SunxiError(f"{dsc[1]}: no SUNXI_FMP_GUID")
+        raise SunxiError(f"{dsc}: no SUNXI_FMP_GUID")
     return guid[1]
 
 
@@ -109,21 +117,41 @@ def check_package(buf):
     for name in ("u-boot", "monitor"):
         if sum(it.name == name for it in pkg.items) != 1:
             raise SunxiError(f"expected exactly one {name!r} item")
-    problems, _ = check_fd(pkg.item("u-boot").data)
+    fd = pkg.item("u-boot").data
+    problems, _ = check_fd(fd)
     if problems:
         raise SunxiError("invalid u-boot item: " + "; ".join(problems))
     if not headers.MONITOR_HEAD.matches(pkg.item("monitor").data):
         raise SunxiError("monitor item has no BL31 head")
+    return fd
 
 
-def read_version_file(board):
-    path = os.path.join(ROOT, "out", board, VERSION_FILE)
+def read_version_file(board, fd):
+    """Only infer the revision if it belongs to the packaged FD."""
+    directory = os.path.join(ROOT, "out", board)
+    path = os.path.join(directory, VERSION_FILE)
     try:
         with open(path, encoding="utf-8") as f:
-            return int(f.read().split()[0], 0)
+            lines = f.read().splitlines()
+        version = int(lines[0].split()[0], 0)
     except (FileNotFoundError, IndexError, ValueError):
         raise SunxiError(f"no version in {path}: build the board with "
                          "build.sh or pass --fw-version") from None
+    if len(lines) == 1:
+        # Older builds only recorded the version and build identifier.
+        platform = board_setting(board, "PLATFORM_NAME")
+        try:
+            with open(os.path.join(directory, platform + "_EFI.fd"), "rb") as f:
+                matches = f.read() == fd
+        except FileNotFoundError:
+            matches = False
+    else:
+        matches = lines[1:] == ["fd-sha256=" + hashlib.sha256(fd).hexdigest()]
+    if not matches:
+        raise SunxiError(f"boot_package FD does not match {path}: rebuild "
+                         "without --skip-vendor or specify --fw-version "
+                         "for the supplied package")
+    return version
 
 
 def generate_capsule(args, *extra):
@@ -136,7 +164,7 @@ def generate_capsule(args, *extra):
                    check=True, env=env)
 
 
-def verify_capsule(path, trusted_cert, guid, version, payload):
+def verify_capsule(path, trusted_cert, guid, version, payload, lsv=None):
     """Check a capsule as the firmware will: one FMP image for `guid`, a
     PKCS#7 signature over (image || MonotonicCount) that chains to
     `trusted_cert`, the payload header version, and the payload itself.
@@ -175,8 +203,9 @@ def verify_capsule(path, trusted_cert, guid, version, payload):
         raise SunxiError(f"{path}: signature does not verify with "
                          f"{trusted_cert}: {result.stderr.decode().strip()}")
     header = FmpPayloadHeaderClass()
-    if header.Decode(signed) != payload or header.FwVersion != version:
-        raise SunxiError(f"{path}: payload or version differs")
+    if (header.Decode(signed) != payload or header.FwVersion != version or
+            header.LowestSupportedVersion != (version if lsv is None else lsv)):
+        raise SunxiError(f"{path}: payload, version or LSV differs")
 
 
 def cmd_version(args):
@@ -192,11 +221,13 @@ def cmd_make(args):
         raise SunxiError("capsule output must differ from the boot package")
     with open(package, "rb") as f:
         buf = f.read()
-    check_package(buf)
+    fd = check_package(buf)
     guid = args.guid or board_fmp_guid(args.board)
     version = (args.fw_version if args.fw_version is not None
-               else read_version_file(args.board))
+               else read_version_file(args.board, fd))
     lsv = args.lsv if args.lsv is not None else version
+    if not (0 <= lsv <= 0xFFFFFFFF and 0 <= version <= 0xFFFFFFFF):
+        raise SunxiError("--lsv and --fw-version must be unsigned 32-bit values")
     if os.path.samefile(args.trusted_public_cert, os.path.join(
             PKCS7_DIR, "TestRoot.pub.pem")):
         print("warning: signed with the EDK II TEST keys", file=sys.stderr)
@@ -213,7 +244,7 @@ def cmd_make(args):
                              "--lsv", f"0x{lsv:08x}", "-o", candidate, package)
         except subprocess.CalledProcessError as exc:
             raise SunxiError(f"GenerateCapsule failed ({exc.returncode})") from exc
-        verify_capsule(candidate, args.trusted_public_cert, guid, version, buf)
+        verify_capsule(candidate, args.trusted_public_cert, guid, version, buf, lsv)
         os.replace(candidate, output)
     print(f"wrote {output}: {args.board} boot package, FMP {guid}, "
           f"version 0x{version:08x}, lsv 0x{lsv:08x}")
