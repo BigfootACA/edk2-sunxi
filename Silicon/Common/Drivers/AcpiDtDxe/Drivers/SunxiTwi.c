@@ -58,6 +58,8 @@ STATIC TWI_PEP_PROFILE  mTwiPep[] = {
   { 0x07084000, 1, -2, 0, 0 },      // s_twi1
 };
 
+STATIC UINTN            mGt911Count = 0;
+
 //
 // Decide once whether a controller can be handed to the PEP; PEP0 (Begin,
 // before any TWI is added) and TWIn both ask. The TWI number is the
@@ -84,6 +86,17 @@ TwiPepDecide (
   }
   if (Node < 0) {
     DEBUG ((DEBUG_WARN, "%a: no enabled TWI at 0x%lx; not in DEV2\n", __func__, Profile->RegBase));
+    return -1;
+  }
+  //
+  // sunxi_pep's DEV2 allowlist matches the exact ACPI device path and clock
+  // tag (e.g. \_SB_.TWI1 / r-twi1-bus-clock for R_TWI_BGR_REG bit 1). Boards
+  // or overlays that enable an earlier main-domain TWI shift s_twi1 to a
+  // higher _UID; skip PEP gating rather than emitting an unrecognized DEV2 row.
+  //
+  if (Uid != Profile->Bit) {
+    DEBUG ((DEBUG_INFO, "%a: %a dispatched as TWI%u (PEP expects TWI%u); not in DEV2\n",
+      __func__, fdt_get_name (Fdt, Node, NULL), Uid, Profile->Bit));
     return -1;
   }
   fdt_for_each_subnode (Child, Fdt, Node) {
@@ -711,14 +724,15 @@ TwiFindI2cBus (
 // absent panels never publish a ghost ACPI device.
 //
 STATIC
-VOID
+BOOLEAN
 Gt911Add (
   IN OUT AML_BUFFER          *TwiDevice,
   IN     CONST ACPI_CONTEXT  *Context,
   IN     INT32               TwiNode,
   IN     INT32               Touch,
   IN     CONST CHAR8         *TwiPath,
-  IN     UINT32              BusHz
+  IN     UINT32              BusHz,
+  IN     UINTN               TouchIndex
   )
 {
   AML_BUFFER            Device, Resources, Extra;
@@ -726,6 +740,7 @@ Gt911Add (
   FDT_I2C_BUS_PROTOCOL  *Bus;
   CONST UINT32          *Cells;
   CONST CHAR8           *IrqPath, *RstPath = NULL;
+  CHAR8                 Name[5];
   UINT64                Address, SizeX = 800, SizeY = 1280;
   UINT16                ProbeAddrs[2];
   UINT16                ActiveAddr = 0;
@@ -735,43 +750,49 @@ Gt911Add (
   UINT32                IrqPin, RstPin = 0;
   UINTN                 Count = 0;
 
+  if (!DsdtDeviceName (Name, "TCH", "TC", TouchIndex)) {
+    return FALSE;
+  }
+
   if (EFI_ERROR (AcpiDtGetInteger (Fdt, Touch, "reg", &Address)) || (Address > 0x7F)) {
-    return;
+    return FALSE;
   }
 
   Bus = TwiFindI2cBus (Fdt, TwiNode);
   if (Bus == NULL) {
-    DEBUG ((DEBUG_INFO, "%a: %a I2C bus not ready; TCH0 not published\n", __func__, TwiPath));
-    return;
+    DEBUG ((DEBUG_INFO, "%a: %a I2C bus not ready; %a not published\n", __func__, TwiPath, Name));
+    return FALSE;
   }
 
   ProbeAddrs[0] = (UINT16)Address;
   ProbeAddrs[1] = (Address == 0x14) ? 0x5D : 0x14;
   for (UINTN I = 0; I < 2; I++) {
-    if (!EFI_ERROR (Bus->Transfer (Bus, ProbeAddrs[I], RegId, sizeof (RegId), Pid, sizeof (Pid)))) {
+    if (!EFI_ERROR (Bus->Transfer (Bus, ProbeAddrs[I], RegId, sizeof (RegId), Pid, sizeof (Pid))) &&
+        (Pid[0] == '9') && (Pid[1] >= '0') && (Pid[1] <= '9') && (Pid[2] >= '0') && (Pid[2] <= '9'))
+    {
       ActiveAddr = ProbeAddrs[I];
       break;
     }
   }
 
   if (ActiveAddr == 0) {
-    DEBUG ((DEBUG_INFO, "%a: no GT911 touch on %a (0x%02x/0x%02x); TCH0 not published\n",
-      __func__, TwiPath, ProbeAddrs[0], ProbeAddrs[1]));
-    return;
+    DEBUG ((DEBUG_INFO, "%a: no GT911 touch on %a (0x%02x/0x%02x); %a not published\n",
+      __func__, TwiPath, ProbeAddrs[0], ProbeAddrs[1], Name));
+    return FALSE;
   }
 
   Cells = fdt_getprop (Fdt, Touch, "irq-gpios", &Length);
   if ((Cells == NULL) || (Length < (INT32)(4 * sizeof (UINT32)))) {
-    DEBUG ((DEBUG_WARN, "%a: %a has no irq-gpios; TCH0 not published\n", __func__, fdt_get_name (Fdt, Touch, NULL)));
-    return;
+    DEBUG ((DEBUG_WARN, "%a: %a has no irq-gpios; %a not published\n", __func__, fdt_get_name (Fdt, Touch, NULL), Name));
+    return FALSE;
   }
 
   Target  = AcpiDtNodeByPhandle (Fdt, fdt32_to_cpu (Cells[0]));
   IrqPath = (Target >= 0) ? AcpiNamespaceLookup (Context->Namespace, Target) : NULL;
   IrqPin  = fdt32_to_cpu (Cells[1]) * 32 + fdt32_to_cpu (Cells[2]);
   if ((IrqPath == NULL) || (IrqPin > MAX_UINT16)) {
-    DEBUG ((DEBUG_WARN, "%a: irq-gpios controller not published; TCH0 not published\n", __func__));
-    return;
+    DEBUG ((DEBUG_WARN, "%a: irq-gpios controller not published; %a not published\n", __func__, Name));
+    return FALSE;
   }
 
   Cells = fdt_getprop (Fdt, Touch, "reset-gpios", &Length);
@@ -809,12 +830,12 @@ Gt911Add (
 
   AmlBufferInit (&Device);
   AmlGenNameString8 (&Device, "_HID", GT911_HID);
-  AmlGenNameInteger (&Device, "_UID", 0);
+  AmlGenNameInteger (&Device, "_UID", mGt911Count++);
   AmlGenCurrentResources (&Device, &Resources);
   DsdtAddDevicePropertiesEx (&Device, Fdt, Touch, &Extra, Count);
-  AmlGenDevice (TwiDevice, "TCH0", &Device);
-  DEBUG ((DEBUG_INFO, "%a: %a.TCH0 is %a at 0x%02x (PID=\"%c%c%c%c\"), irq %a pin %u, %lux%lu\n",
-    __func__, TwiPath, GT911_HID, ActiveAddr,
+  AmlGenDevice (TwiDevice, Name, &Device);
+  DEBUG ((DEBUG_INFO, "%a: %a.%a is %a at 0x%02x (PID=\"%c%c%c%c\"), irq %a pin %u, %lux%lu\n",
+    __func__, TwiPath, Name, GT911_HID, ActiveAddr,
     (Pid[0] >= 0x20 && Pid[0] < 0x7F) ? Pid[0] : '.',
     (Pid[1] >= 0x20 && Pid[1] < 0x7F) ? Pid[1] : '.',
     (Pid[2] >= 0x20 && Pid[2] < 0x7F) ? Pid[2] : '.',
@@ -823,6 +844,17 @@ Gt911Add (
   AmlBufferFree (&Device);
   AmlBufferFree (&Extra);
   AmlBufferFree (&Resources);
+  return TRUE;
+}
+
+STATIC
+VOID
+TwiBegin (
+  IN OUT AML_BUFFER          *Scope,
+  IN     CONST ACPI_CONTEXT  *Context
+  )
+{
+  mGt911Count = 0;
 }
 
 STATIC
@@ -837,8 +869,8 @@ TwiAdd (
   AML_BUFFER Device, Resources, Extra;
   CONST VOID *Fdt = Context->Fdt;
   CHAR8 Name[5], Path[16];
-  UINT64 BusHz, InputHz;
-  UINTN Count = 0;
+  UINT64 BusHz, InputHz = 0;
+  UINTN Count = 0, TouchIndex = 0;
   INT32 Child;
   BOOLEAN HavePmic = FALSE, PepManaged;
 
@@ -886,7 +918,9 @@ TwiAdd (
     } else if ((AcpiDtIsCompatible (Fdt, Child, GT911_COMPATIBLE) ||
                 AcpiDtIsCompatible (Fdt, Child, GT9271_COMPATIBLE)) &&
                AcpiDtIsEnabled (Fdt, Child)) {
-      Gt911Add (&Device, Context, Node, Child, Path, (UINT32)BusHz);
+      if (Gt911Add (&Device, Context, Node, Child, Path, (UINT32)BusHz, TouchIndex)) {
+        TouchIndex++;
+      }
     }
   }
 
@@ -907,5 +941,6 @@ STATIC CONST CHAR8 *CONST  mTwiCompatible[] = {
 CONST ACPI_DRIVER  gAcpiDriverI2c = {
   .Name       = "sunxi TWI",
   .Compatible = mTwiCompatible,
+  .Begin      = TwiBegin,
   .Add        = TwiAdd
 };
