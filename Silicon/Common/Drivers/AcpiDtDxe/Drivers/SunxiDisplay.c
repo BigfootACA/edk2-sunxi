@@ -88,11 +88,14 @@ DispAddBlock (
   UINT32 Gsiv;
   UINTN Index;
 
-  if (EFI_ERROR (AcpiDtGetReg (Fdt, Node, 0, &Base, &Size)) || (Base > MAX_UINT32) || (Size > MAX_UINT32)) {
+  if (EFI_ERROR (AcpiDtGetReg (Fdt, Node, 0, &Base, &Size)) || (Base > MAX_UINT32)) {
     return EFI_NOT_FOUND;
   }
   if (Size < SIZE_4KB) {
     Size = SIZE_4KB;
+  }
+  if (Size > MAX_UINT32 - Base) {
+    return EFI_NOT_FOUND;
   }
   AmlGenRdMemory32Fixed (Memory, TRUE, (UINT32)Base, (UINT32)Size);
   for (Index = 0; !EFI_ERROR (AcpiDtGetInterrupt (Fdt, Node, Index, &Gsiv, NULL)); Index++) {
@@ -312,8 +315,8 @@ DispAdd (
       __func__, DISP_NAME, Hid, Sta, Handoff->HActive, Handoff->VActive, Handoff->PixelClockHz,
       Handoff->Vic, Handoff->FrameBufferBase, Handoff->ReservedBytes, Handoff->PitchBytes, GsivCount,
       GpuInCrs ? "in _CRS" : "omitted", Handoff->Revision,
-      (Handoff->Revision >= DISPLAY_HANDOFF_REVISION) ? Handoff->Capabilities : 0,
-      (Handoff->Revision >= DISPLAY_HANDOFF_REVISION) ? Handoff->ReferenceClockHz : 0));
+      (Handoff->Revision >= DISPLAY_HANDOFF_REVISION_V2) ? Handoff->Capabilities : 0,
+      (Handoff->Revision >= DISPLAY_HANDOFF_REVISION_V2) ? Handoff->ReferenceClockHz : 0));
   } else {
     DEBUG ((DEBUG_INFO, "%a: %a is %a, _STA 0 (no handoff)\n", __func__, DISP_NAME, Hid));
   }

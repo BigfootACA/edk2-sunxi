@@ -96,17 +96,29 @@ ResolveSensorTwiNode (
   }
 
   if (!EFI_ERROR (AcpiDtGetInteger (Fdt, SensorNode, "sensor0_twi_cci_id", &CciId))) {
+    AsciiSPrint (SymName, sizeof (SymName), "twi%lu", CciId);
     SymbolsNode = FdtPathOffset (Fdt, "/__symbols__");
     if (SymbolsNode >= 0) {
-      AsciiSPrint (SymName, sizeof (SymName), "twi%lu", CciId);
       Path = FdtGetProp (Fdt, SymbolsNode, SymName, NULL);
       if (Path != NULL) {
         return FdtPathOffset (Fdt, Path);
       }
     }
+
+    return AcpiDtNodeByAlias (Fdt, SymName);
   }
 
   return -1;
+}
+
+STATIC
+BOOLEAN
+VinRegValid (
+  IN UINT64  Base,
+  IN UINT64  Size
+  )
+{
+  return (Size != 0) && (Base <= MAX_UINT32) && (Size <= MAX_UINT32 - Base);
 }
 
 STATIC
@@ -229,7 +241,7 @@ VinAdd (
   FDT_REGULATOR_PROTOCOL  *Supply = NULL;
   FDT_DEVICE_GPIO         PwdnGpio, ResetGpio;
   BOOLEAN                 HavePwdn = FALSE, HaveReset = FALSE;
-  BOOLEAN                 MclkEnabled = FALSE;
+  BOOLEAN                 MclkPinctrlSet = FALSE, MclkEnabled = FALSE;
   BOOLEAN                 ClocksEnabled = FALSE, PckPoweredByUs = FALSE;
   FDT_I2C_BUS_PROTOCOL    *I2cBus;
   UINT8                   IdHi = 0, IdLo = 0;
@@ -263,14 +275,21 @@ VinAdd (
   }
 
   Mname = fdt_getprop (Fdt, SensorNode, "sensor0_mname", NULL);
-  if ((Mname != NULL) && (AsciiStrStr (Mname, "imx219") != NULL)) {
+  if ((Mname == NULL) || (AsciiStrStr (Mname, "imx214") != NULL)) {
+    SensorCompat   = "sony,imx214";
+    ExpectedChipId = IMX214_CHIP_ID;
+    SensorLanes    = 4;
+  } else if (AsciiStrStr (Mname, "imx219") != NULL) {
     SensorCompat   = "sony,imx219";
     ExpectedChipId = IMX219_CHIP_ID;
     SensorLanes    = 2;
-  } else if ((Mname != NULL) && (AsciiStrStr (Mname, "imx415") != NULL)) {
+  } else if (AsciiStrStr (Mname, "imx415") != NULL) {
     SensorCompat   = "sony,imx415";
     ExpectedChipId = IMX415_CHIP_ID;
     SensorLanes    = 4;
+  } else {
+    DEBUG ((DEBUG_INFO, "%a: unsupported sensor0_mname \"%a\"; CAM0 not published\n", __func__, Mname));
+    return;
   }
 
   (void)AcpiDtGetInteger (Fdt, SensorNode, "sensor0_twi_addr", &TwiAddr8);
@@ -307,8 +326,15 @@ VinAdd (
     MicroSecondDelay (5000);
   }
 
-  // Configure MCLK1 pin (PE5) and sensor PWDN (PE8) / RESET (PE9) GPIOs
-  (void)FdtDeviceSetPinctrlState (Fdt, Node, (MclkId == 0) ? "mclk0-default" : (MclkId == 2) ? "mclk2-default" : "mclk1-default");
+  // Configure MCLK pin and sensor PWDN / RESET GPIOs
+  if (!EFI_ERROR (FdtDeviceSetPinctrlState (
+                    Fdt,
+                    Node,
+                    (MclkId == 0) ? "mclk0-default" : (MclkId == 2) ? "mclk2-default" : "mclk1-default"
+                    )))
+  {
+    MclkPinctrlSet = TRUE;
+  }
 
   if (!EFI_ERROR (FdtDeviceGetGpio (Fdt, SensorNode, "sensor0_pwdn", 0, &PwdnGpio))) {
     HavePwdn = TRUE;
@@ -409,9 +435,13 @@ VinAdd (
       EFI_ERROR (AcpiDtGetReg (Fdt, MipiNode, 0, &MipiPhyBase, &MipiPhySize)) ||
       EFI_ERROR (AcpiDtGetReg (Fdt, MipiNode, 1, &MipiPortBase, &MipiPortSize)) ||
       EFI_ERROR (AcpiDtGetReg (Fdt, CsiNode, 0, &CsiBase, &CsiSize)) ||
-      EFI_ERROR (AcpiDtGetReg (Fdt, VincNode, 0, &DmaBase, &DmaSize)))
+      EFI_ERROR (AcpiDtGetReg (Fdt, VincNode, 0, &DmaBase, &DmaSize)) ||
+      !VinRegValid (TopBase, TopSize) || !VinRegValid (CcuWinBase, CcuWinSize) ||
+      !VinRegValid (MipiTopBase, MipiTopSize) || !VinRegValid (MipiPhyBase, MipiPhySize) ||
+      !VinRegValid (MipiPortBase, MipiPortSize) || !VinRegValid (CsiBase, CsiSize) ||
+      !VinRegValid (DmaBase, DmaSize))
   {
-    DEBUG ((DEBUG_ERROR, "%a: VIN MMIO regs incomplete; CAM0 not published\n", __func__));
+    DEBUG ((DEBUG_ERROR, "%a: VIN MMIO regs incomplete or out of 32-bit range; CAM0 not published\n", __func__));
     goto FailOff;
   }
 
@@ -419,13 +449,13 @@ VinAdd (
   IspNode  = FindEnabledChildByPrefix (Fdt, Node, "allwinner,sunxi-isp", 0);
   VippNode = FindEnabledChildByPrefix (Fdt, Node, "allwinner,sunxi-scaler", 0);
   if ((IspNode >= 0) && !EFI_ERROR (AcpiDtGetReg (Fdt, IspNode, 0, &IspBase, &IspSize)) &&
-      (IspSize >= 0x100))
+      (IspSize >= 0x100) && VinRegValid (IspBase, IspSize))
   {
     HaveIsp = TRUE;
   }
 
   if ((VippNode >= 0) && !EFI_ERROR (AcpiDtGetReg (Fdt, VippNode, 0, &VippBase, &VippSize)) &&
-      (VippSize >= 0x100))
+      (VippSize >= 0x100) && VinRegValid (VippBase, VippSize))
   {
     HaveVipp = TRUE;
   }
@@ -538,7 +568,7 @@ VinAdd (
     PioNode      = AcpiDtNodeByPhandle (Fdt, fdt32_to_cpu (Cells[0]));
     GpioAcpiPath = (PioNode >= 0) ? AcpiNamespaceLookup (Context->Namespace, PioNode) : NULL;
     PwdnPin      = fdt32_to_cpu (Cells[1]) * 32 + fdt32_to_cpu (Cells[2]);
-    if (GpioAcpiPath != NULL) {
+    if ((GpioAcpiPath != NULL) && (PwdnPin <= MAX_UINT16)) {
       AmlGenRdGpioOutput (&Resources, (UINT16)PwdnPin, GpioAcpiPath);
     }
   }
@@ -548,7 +578,7 @@ VinAdd (
     PioNode      = AcpiDtNodeByPhandle (Fdt, fdt32_to_cpu (Cells[0]));
     GpioAcpiPath = (PioNode >= 0) ? AcpiNamespaceLookup (Context->Namespace, PioNode) : NULL;
     ResetPin     = fdt32_to_cpu (Cells[1]) * 32 + fdt32_to_cpu (Cells[2]);
-    if (GpioAcpiPath != NULL) {
+    if ((GpioAcpiPath != NULL) && (ResetPin <= MAX_UINT16)) {
       AmlGenRdGpioOutput (&Resources, (UINT16)ResetPin, GpioAcpiPath);
     }
   }
@@ -599,6 +629,14 @@ FailOff:
 
   if (MclkEnabled) {
     MmioAnd32 (CcuBase + CCU_CSI_MCLK0_REG + (UINTN)MclkId * 4, ~(UINT32)BIT31);
+  }
+
+  if (MclkPinctrlSet) {
+    (void)FdtDeviceSetPinctrlState (
+            Fdt,
+            Node,
+            (MclkId == 0) ? "mclk0-sleep" : (MclkId == 2) ? "mclk2-sleep" : "mclk1-sleep"
+            );
   }
 
   if (HaveReset) {

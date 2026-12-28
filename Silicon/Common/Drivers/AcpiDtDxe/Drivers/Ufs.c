@@ -76,6 +76,10 @@ UfsDevicePresent (
                    &Handles
                    );
   if (EFI_ERROR (Status) || (Count == 0) || (Handles == NULL)) {
+    if (Handles != NULL) {
+      FreePool (Handles);
+    }
+
     return FALSE;
   }
 
