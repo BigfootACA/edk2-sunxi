@@ -178,7 +178,11 @@ TwiDirectTransfer (
   UINTN       Index;
 
   Base = Ctx->TwiBase;
-  if ((Address > 0x7F) || ((WriteLength == 0) && (ReadLength == 0))) {
+  if ((Address > 0x7F) ||
+      ((WriteLength == 0) && (ReadLength == 0)) ||
+      ((WriteLength > 0) && (WriteBuffer == NULL)) ||
+      ((ReadLength > 0) && (ReadBuffer == NULL)))
+  {
     return EFI_INVALID_PARAMETER;
   }
 
@@ -255,9 +259,9 @@ OverlayProbeI2cOpen (
   UINT64                  RegBase;
   UINT64                  InputHz;
   UINT32                  TargetHz;
-  UINT32                  BestCcr;
-  UINT64                  BestRate;
   FDT_REGULATOR_PROTOCOL  *Supply;
+  BOOLEAN                 PinctrlApplied;
+  BOOLEAN                 ClocksEnabled;
   EFI_STATUS              Status;
 
   ZeroMem (Ctx, sizeof (*Ctx));
@@ -265,8 +269,10 @@ OverlayProbeI2cOpen (
   Ctx->Dtbo         = Dtbo;
   Ctx->BusNode      = -1;
   Ctx->PinctrlSleep = -1;
+  PinctrlApplied    = FALSE;
+  ClocksEnabled     = FALSE;
 
-  BusSym = FdtGetProp (Dtbo, ProbeNode, "i2c-bus", NULL);
+  BusSym = OverlayGetPropString (Dtbo, ProbeNode, "i2c-bus");
   if (BusSym == NULL) {
     return EFI_NOT_FOUND;
   }
@@ -302,38 +308,54 @@ OverlayProbeI2cOpen (
     return EFI_NOT_FOUND;
   }
 
-  SupplySym = FdtGetProp (Dtbo, ProbeNode, "i2c-supply", NULL);
+  SupplySym = OverlayGetPropString (Dtbo, ProbeNode, "i2c-supply");
   if (SupplySym != NULL) {
     SupplyNode = OverlayResolveSymbol (BaseFdt, SupplySym);
     Phandle    = (SupplyNode >= 0) ? FdtDeviceGetPhandle (BaseFdt, SupplyNode) : 0;
     Supply     = (Phandle != 0) ? FdtDeviceFindProvider (BaseFdt, &gFdtRegulatorProtocolGuid, Phandle) : NULL;
     if (Supply != NULL) {
-      (VOID)Supply->Enable (Supply, TRUE);
+      Status = Supply->Enable (Supply, TRUE);
+      if (EFI_ERROR (Status)) {
+        DEBUG ((DEBUG_WARN, "FdtOverlay: i2c-supply \"%a\" enable failed: %r\n", SupplySym, Status));
+      }
+    } else {
+      DEBUG ((DEBUG_WARN, "FdtOverlay: i2c-supply \"%a\" not ready\n", SupplySym));
     }
   }
 
   PinctrlNode       = FdtSubnodeOffset (Dtbo, ProbeNode, "i2c-pinctrl");
   Ctx->PinctrlSleep = FdtSubnodeOffset (Dtbo, ProbeNode, "i2c-pinctrl-sleep");
   if (PinctrlNode >= 0) {
-    PioSym  = FdtGetProp (Dtbo, ProbeNode, "pio-symbol", NULL);
-    PioNode = OverlayResolveSymbol (BaseFdt, (PioSym != NULL) ? PioSym : "pio");
-    Phandle = (PioNode >= 0) ? FdtDeviceGetPhandle (BaseFdt, PioNode) : 0;
+    PioSym       = OverlayGetPropString (Dtbo, ProbeNode, "pio-symbol");
+    PioNode      = OverlayResolveSymbol (BaseFdt, (PioSym != NULL) ? PioSym : "pio");
+    Phandle      = (PioNode >= 0) ? FdtDeviceGetPhandle (BaseFdt, PioNode) : 0;
     Ctx->Pinctrl = (Phandle != 0) ? FdtDeviceFindProvider (BaseFdt, &gFdtPinctrlProtocolGuid, Phandle) : NULL;
     if ((Ctx->Pinctrl != NULL) && (Ctx->Pinctrl->ApplyNode != NULL)) {
       Status = Ctx->Pinctrl->ApplyNode (Ctx->Pinctrl, Dtbo, PinctrlNode);
       if (EFI_ERROR (Status)) {
         DEBUG ((DEBUG_WARN, "FdtOverlay: i2c-pinctrl apply failed: %r\n", Status));
+      } else {
+        PinctrlApplied = TRUE;
       }
     }
   }
 
   Status = FdtDeviceEnableClocks (BaseFdt, BusNode, TRUE);
   if (!EFI_ERROR (Status)) {
-    Status = FdtDeviceSetResets (BaseFdt, BusNode, FALSE);
+    ClocksEnabled = TRUE;
+    Status        = FdtDeviceSetResets (BaseFdt, BusNode, FALSE);
   }
 
   if (EFI_ERROR (Status)) {
     DEBUG ((DEBUG_WARN, "FdtOverlay: failed to enable clocks/resets for \"%a\": %r\n", BusSym, Status));
+    if (ClocksEnabled) {
+      (VOID)FdtDeviceEnableClocks (BaseFdt, BusNode, FALSE);
+    }
+
+    if (PinctrlApplied && (Ctx->Pinctrl != NULL) && (Ctx->Pinctrl->ApplyNode != NULL) && (Ctx->PinctrlSleep >= 0)) {
+      (VOID)Ctx->Pinctrl->ApplyNode (Ctx->Pinctrl, Dtbo, Ctx->PinctrlSleep);
+    }
+
     return Status;
   }
 
@@ -349,20 +371,8 @@ OverlayProbeI2cOpen (
     TargetHz = 100000;
   }
 
-  BestCcr  = (5U << 3) | 0U;
-  BestRate = 0;
-  for (UINT32 N = 0; N < 8; N++) {
-    for (UINT32 M = 0; M < 16; M++) {
-      UINT64  Rate = DivU64x32 (InputHz, 10U * (M + 1U) * (1U << N));
-      if ((Rate <= TargetHz) && (Rate > BestRate)) {
-        BestRate = Rate;
-        BestCcr  = (M << 3) | N;
-      }
-    }
-  }
-
   Ctx->TwiBase   = (UINTN)RegBase;
-  Ctx->TwiCcr    = BestCcr;
+  Ctx->TwiCcr    = OverlayCalcTwiCcr (InputHz, TargetHz);
   Ctx->Temporary = TRUE;
   TwiReset (Ctx->TwiBase, Ctx->TwiCcr);
   return EFI_SUCCESS;

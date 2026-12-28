@@ -16,6 +16,7 @@
 [Sources]
   FdtOverlayDxe.c
   FdtOverlayI2c.c
+  FdtOverlayLogic.c
   FdtOverlayProbe.h
 
 [Packages]
@@ -42,6 +43,7 @@
 [Protocols]
   gEfiFirmwareVolume2ProtocolGuid           ## CONSUMES
   gFdtClockProtocolGuid                     ## CONSUMES
+  gFdtResetProtocolGuid                     ## CONSUMES
   gFdtPinctrlProtocolGuid                   ## CONSUMES
   gFdtGpioProtocolGuid                      ## CONSUMES
   gFdtRegulatorProtocolGuid                 ## CONSUMES

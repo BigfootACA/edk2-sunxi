@@ -3,9 +3,9 @@
 
   Scans all compiled .dtbo blobs packed as RAW sections in gFdtOverlayFileGuid
   inside the firmware volume, filters by root board compatible, orders by
-  priority, runs each overlay's declarative /edk2-probe hardware check, and
-  applies matching overlays in-place onto the HOB FDT before display and ACPI
-  consumers consume it.
+  priority, enforces slot and /metadata/exclusive conflict resolution, runs
+  each overlay's declarative /edk2-probe hardware check, and applies matching
+  overlays atomically onto the HOB FDT before display and ACPI consumers run.
 
   Copyright (c) 2026, edk2-sunxi contributors. All rights reserved.<BR>
   SPDX-License-Identifier: GPL-2.0-or-later
@@ -28,12 +28,13 @@
 
 #include "FdtOverlayProbe.h"
 
-#define MAX_OVERLAYS       64
-#define MAX_CLAIMED_SLOTS  32
-#define MAX_READ_BYTES     32
+#define MAX_OVERLAYS           64
+#define MAX_CLAIMED_SLOTS      32
+#define MAX_CLAIMED_EXCLUSIVE  128
+#define MAX_READ_BYTES         32
 
 //
-// Mode values for /edk2-probe gpio-pre-mclk / gpio-seq / gpio-cleanup tuples:
+// Mode values for /edk2-probe gpio-pre-clock / gpio-seq / gpio-cleanup tuples:
 //   <bank pin mode delay_ms>
 //
 #define PROBE_GPIO_OUT_LOW     0
@@ -52,10 +53,22 @@ typedef struct {
   UINT32         Priority;
   CONST CHAR8    *Title;
   CONST CHAR8    *Slot;
+  CONST CHAR8    *Exclusive;
+  INT32          ExclusiveLen;
 } OVERLAY_CANDIDATE;
+
+typedef struct {
+  OVERLAY_PROBE_I2C  I2c;
+  BOOLEAN            I2cOpened;
+  INT32              ClkOwnerNode;
+  CONST CHAR8        *ClkName;
+  CONST CHAR8        *ClkPinctrlSleep;
+  BOOLEAN            ClkStarted;
+} OVERLAY_PROBE_STATE;
 
 STATIC EFI_GUID *CONST  mCoreProviderGuids[] = {
   &gFdtClockProtocolGuid,
+  &gFdtResetProtocolGuid,
   &gFdtPinctrlProtocolGuid,
   &gFdtGpioProtocolGuid,
   &gFdtRegulatorProtocolGuid,
@@ -74,7 +87,6 @@ OverlayResolveSymbol (
 {
   INT32        SymbolsNode;
   CONST CHAR8  *Path;
-  INT32        Len;
 
   if ((BaseFdt == NULL) || (Symbol == NULL) || (Symbol[0] == '\0')) {
     return -1;
@@ -89,40 +101,12 @@ OverlayResolveSymbol (
     return -1;
   }
 
-  Path = FdtGetProp (BaseFdt, SymbolsNode, Symbol, &Len);
-  if ((Path == NULL) || (Len <= 1)) {
+  Path = OverlayGetPropString (BaseFdt, SymbolsNode, Symbol);
+  if (Path == NULL) {
     return -1;
   }
 
   return FdtPathOffset (BaseFdt, Path);
-}
-
-/**
-  Check whether any string in ListA (NUL-separated string list) matches any
-  string in ListB.
-**/
-STATIC
-BOOLEAN
-StringListsIntersect (
-  IN CONST CHAR8  *ListA,
-  IN INT32        LenA,
-  IN CONST CHAR8  *ListB,
-  IN INT32        LenB
-  )
-{
-  INT32  PosA;
-
-  if ((ListA == NULL) || (LenA <= 0) || (ListB == NULL) || (LenB <= 0)) {
-    return FALSE;
-  }
-
-  for (PosA = 0; PosA < LenA; PosA += (INT32)AsciiStrnLenS (&ListA[PosA], LenA - PosA) + 1) {
-    if ((ListA[PosA] != '\0') && (FdtStringListContains (ListB, LenB, &ListA[PosA]) == 1)) {
-      return TRUE;
-    }
-  }
-
-  return FALSE;
 }
 
 STATIC
@@ -136,9 +120,11 @@ CoreProvidersReady (
   INT32       Regulators;
   INT32       Rail;
   CONST CHAR8 *Compat;
+  INT32       CompatLen;
   UINT32      Phandle;
 
   if (EFI_ERROR (gBS->LocateProtocol (&gFdtClockProtocolGuid, NULL, &Proto)) ||
+      EFI_ERROR (gBS->LocateProtocol (&gFdtResetProtocolGuid, NULL, &Proto)) ||
       EFI_ERROR (gBS->LocateProtocol (&gFdtPinctrlProtocolGuid, NULL, &Proto)) ||
       EFI_ERROR (gBS->LocateProtocol (&gFdtGpioProtocolGuid, NULL, &Proto)))
   {
@@ -147,12 +133,15 @@ CoreProvidersReady (
 
   //
   // If the board has an enabled AXP PMIC, wait until AxpRegulatorDxe has
-  // registered all phandled regulators so the FDT is never mutated mid-setup.
+  // registered its phandled regulators so the FDT is never mutated mid-setup.
   //
   for (Node = 0; Node >= 0; Node = FdtNextNode (BaseFdt, Node, NULL)) {
-    Compat = FdtGetProp (BaseFdt, Node, "compatible", NULL);
-    if ((Compat == NULL) || (AsciiStrnCmp (Compat, "x-powers,axp", 12) != 0) ||
-        (AsciiStrStr (Compat, "-pek") != NULL) || !FdtHelperIsAvailable (BaseFdt, Node))
+    BOOLEAN  HasPhandledRail;
+    BOOLEAN  AnyRegistered;
+
+    Compat = FdtGetProp (BaseFdt, Node, "compatible", &CompatLen);
+    if (!OverlayStringListHasPrefix (Compat, CompatLen, "x-powers,axp", "-pek") ||
+        !FdtHelperIsAvailable (BaseFdt, Node))
     {
       continue;
     }
@@ -163,19 +152,25 @@ CoreProvidersReady (
     }
 
     //
-    // AxpRegister installs all rails of a PMIC in a single TPL_CALLBACK batch
-    // (skipping unsupported rails like "rtcldo"), so finding the first
-    // registered phandled rail proves that PMIC's entire batch is installed.
+    // AxpRegister installs all supported rails of a PMIC in a single
+    // TPL_CALLBACK batch (skipping unsupported rails such as "rtcldo").
+    // Scan all phandled rails so an unsupported first rail cannot stall boot.
     //
+    HasPhandledRail = FALSE;
+    AnyRegistered   = FALSE;
     for (Rail = FdtFirstSubnode (BaseFdt, Regulators); Rail >= 0; Rail = FdtNextSubnode (BaseFdt, Rail)) {
       Phandle = FdtDeviceGetPhandle (BaseFdt, Rail);
       if (Phandle != 0) {
-        if (FdtDeviceFindProvider (BaseFdt, &gFdtRegulatorProtocolGuid, Phandle) == NULL) {
-          return FALSE;
+        HasPhandledRail = TRUE;
+        if (FdtDeviceFindProvider (BaseFdt, &gFdtRegulatorProtocolGuid, Phandle) != NULL) {
+          AnyRegistered = TRUE;
+          break;
         }
-
-        break;
       }
+    }
+
+    if (HasPhandledRail && !AnyRegistered) {
+      return FALSE;
     }
   }
 
@@ -205,7 +200,11 @@ RunGpioSequence (
     return;
   }
 
-  PioSym  = FdtGetProp (Dtbo, ProbeNode, "pio-symbol", NULL);
+  if ((Len % (INT32)(4 * sizeof (UINT32))) != 0) {
+    DEBUG ((DEBUG_WARN, "FdtOverlay: %a length %d is not a multiple of 4 cells\n", PropName, Len));
+  }
+
+  PioSym  = OverlayGetPropString (Dtbo, ProbeNode, "pio-symbol");
   PioNode = OverlayResolveSymbol (BaseFdt, (PioSym != NULL) ? PioSym : "pio");
   Phandle = (PioNode >= 0) ? FdtDeviceGetPhandle (BaseFdt, PioNode) : 0;
   Gpio    = (Phandle != 0) ? FdtDeviceFindProvider (BaseFdt, &gFdtGpioProtocolGuid, Phandle) : NULL;
@@ -248,6 +247,7 @@ RunGpioSequence (
         (VOID)Gpio->SetDirection (Gpio, Spec, 3, FdtGpioInput, FALSE);
         break;
       default:
+        DEBUG ((DEBUG_WARN, "FdtOverlay: unknown GPIO mode %u in %a[%u]\n", Mode, PropName, (UINT32)Idx));
         break;
     }
 
@@ -275,6 +275,7 @@ EnableProbeSupplies (
   INT32                   SupNode;
   UINT32                  Phandle;
   FDT_REGULATOR_PROTOCOL  *Reg;
+  EFI_STATUS              Status;
 
   Supplies = FdtGetProp (Dtbo, ProbeNode, "supplies", &SupLen);
   if ((Supplies == NULL) || (SupLen <= 0)) {
@@ -282,29 +283,39 @@ EnableProbeSupplies (
   }
 
   Volts = FdtGetProp (Dtbo, ProbeNode, "supply-microvolt", &VoltsLen);
-  for (Pos = 0, Index = 0; Pos < SupLen;
-       Pos += (INT32)AsciiStrnLenS (&Supplies[Pos], SupLen - Pos) + 1, Index++)
-  {
-    if (Supplies[Pos] == '\0') {
-      continue;
+  for (Pos = 0, Index = 0; Pos < SupLen; Index++) {
+    UINTN  SegLen;
+
+    SegLen = AsciiStrnLenS (&Supplies[Pos], (UINTN)(SupLen - Pos));
+    if (Pos + (INT32)SegLen >= SupLen) {
+      break;
     }
 
-    SupNode = OverlayResolveSymbol (BaseFdt, &Supplies[Pos]);
-    Phandle = (SupNode >= 0) ? FdtDeviceGetPhandle (BaseFdt, SupNode) : 0;
-    Reg     = (Phandle != 0) ? FdtDeviceFindProvider (BaseFdt, &gFdtRegulatorProtocolGuid, Phandle) : NULL;
-    if (Reg == NULL) {
-      DEBUG ((DEBUG_WARN, "FdtOverlay: supply \"%a\" not ready\n", &Supplies[Pos]));
-      continue;
-    }
+    if (SegLen > 0) {
+      SupNode = OverlayResolveSymbol (BaseFdt, &Supplies[Pos]);
+      Phandle = (SupNode >= 0) ? FdtDeviceGetPhandle (BaseFdt, SupNode) : 0;
+      Reg     = (Phandle != 0) ? FdtDeviceFindProvider (BaseFdt, &gFdtRegulatorProtocolGuid, Phandle) : NULL;
+      if (Reg == NULL) {
+        DEBUG ((DEBUG_WARN, "FdtOverlay: supply \"%a\" not ready\n", &Supplies[Pos]));
+      } else {
+        if ((Volts != NULL) && ((INT32)((Index + 1) * sizeof (UINT32)) <= VoltsLen)) {
+          UINT32  Uv = Fdt32ToCpu (Volts[Index]);
+          if ((Uv != 0) && (Reg->SetVoltage != NULL)) {
+            Status = Reg->SetVoltage (Reg, Uv);
+            if (EFI_ERROR (Status)) {
+              DEBUG ((DEBUG_WARN, "FdtOverlay: supply \"%a\" set %u uV failed: %r\n", &Supplies[Pos], Uv, Status));
+            }
+          }
+        }
 
-    if ((Volts != NULL) && ((INT32)((Index + 1) * sizeof (UINT32)) <= VoltsLen)) {
-      UINT32  Uv = Fdt32ToCpu (Volts[Index]);
-      if ((Uv != 0) && (Reg->SetVoltage != NULL)) {
-        (VOID)Reg->SetVoltage (Reg, Uv);
+        Status = Reg->Enable (Reg, TRUE);
+        if (EFI_ERROR (Status)) {
+          DEBUG ((DEBUG_WARN, "FdtOverlay: supply \"%a\" enable failed: %r\n", &Supplies[Pos], Status));
+        }
       }
     }
 
-    (VOID)Reg->Enable (Reg, TRUE);
+    Pos += (INT32)SegLen + 1;
   }
 
   PowerDelayMs = 0;
@@ -313,89 +324,79 @@ EnableProbeSupplies (
   }
 }
 
+/**
+  Finalize probe hardware state after probing (and, on match, after overlay
+  application). When KeepHardware is FALSE, closes temporary I2C clocks/pinctrl,
+  runs gpio-cleanup, and stops any probe MCLK. Shared PMIC rails enabled by
+  EnableProbeSupplies() are intentionally left enabled because AxpRegulatorDxe
+  does not reference-count rails shared with PCIe, GMAC, or SDMMC.
+**/
 STATIC
-BOOLEAN
-MatchI2cPattern (
-  IN CONST UINT8  *Data,
-  IN UINTN        ReadBytes,
-  IN CONST UINT8  *MatchProp,
-  IN UINTN        MatchLen,
-  IN CONST UINT8  *MaskProp OPTIONAL,
-  IN UINTN        MaskLen
+VOID
+CleanupProbeHardware (
+  IN     CONST VOID           *BaseFdt,
+  IN     OVERLAY_CANDIDATE    *Cand,
+  IN OUT OVERLAY_PROBE_STATE  *State,
+  IN     BOOLEAN              KeepHardware
   )
 {
-  UINTN  PatternCount;
-  UINTN  Pat;
-  UINTN  Byte;
-
-  if ((MatchProp == NULL) || (MatchLen == 0)) {
-    return TRUE;
+  if (State->I2cOpened) {
+    OverlayProbeI2cClose (&State->I2c, KeepHardware);
+    State->I2cOpened = FALSE;
   }
 
-  if ((ReadBytes == 0) || ((MatchLen % ReadBytes) != 0)) {
-    return FALSE;
-  }
-
-  PatternCount = MatchLen / ReadBytes;
-  for (Pat = 0; Pat < PatternCount; Pat++) {
-    BOOLEAN  Equal = TRUE;
-    for (Byte = 0; Byte < ReadBytes; Byte++) {
-      UINT8  Mask = ((MaskProp != NULL) && (Byte < MaskLen)) ? MaskProp[Byte] : 0xFFU;
-      if ((Data[Byte] & Mask) != (MatchProp[Pat * ReadBytes + Byte] & Mask)) {
-        Equal = FALSE;
-        break;
-      }
+  if (!KeepHardware) {
+    RunGpioSequence (BaseFdt, Cand->Dtbo, Cand->ProbeNode, "gpio-cleanup");
+    if (State->ClkStarted && (State->ClkOwnerNode >= 0) && (State->ClkName != NULL)) {
+      (VOID)FdtDeviceEnableClock (BaseFdt, State->ClkOwnerNode, State->ClkName, FALSE);
+      State->ClkStarted = FALSE;
     }
 
-    if (Equal) {
-      return TRUE;
+    if ((State->ClkOwnerNode >= 0) && (State->ClkPinctrlSleep != NULL)) {
+      (VOID)FdtDeviceSetPinctrlState (BaseFdt, State->ClkOwnerNode, State->ClkPinctrlSleep);
     }
   }
-
-  return FALSE;
 }
 
 STATIC
 BOOLEAN
 ProbeOverlay (
-  IN  CONST VOID         *BaseFdt,
-  IN  OVERLAY_CANDIDATE  *Cand,
-  OUT UINT16             *MatchedAddr,
-  OUT UINT8              *ReadOut,
-  OUT UINTN              *ReadOutLen
+  IN  CONST VOID           *BaseFdt,
+  IN  OVERLAY_CANDIDATE    *Cand,
+  OUT OVERLAY_PROBE_STATE  *State,
+  OUT UINT16               *MatchedAddr,
+  OUT UINT8                *ReadOut,
+  OUT UINTN                *ReadOutLen
   )
 {
-  CONST VOID         *Dtbo      = Cand->Dtbo;
-  INT32              ProbeNode  = Cand->ProbeNode;
-  CONST CHAR8        *ClkOwnerSym;
-  CONST CHAR8        *ClkName;
-  CONST CHAR8        *ClkPinctrl;
-  CONST CHAR8        *ClkPinctrlSleep;
-  INT32              ClkOwnerNode = -1;
-  UINT32             ClkRateHz    = 0;
-  UINT32             ClkDelayMs   = 0;
-  BOOLEAN            ClkStarted   = FALSE;
-  OVERLAY_PROBE_I2C  I2c;
-  BOOLEAN            I2cOpened    = FALSE;
-  BOOLEAN            Matched      = FALSE;
-  CONST UINT32       *AbsentAddrs;
-  INT32              AbsentLen    = 0;
-  CONST UINT32       *Addrs;
-  INT32              AddrsLen     = 0;
-  UINT32             RegAddr      = 0;
-  UINT32             RegBytes     = 1;
-  UINT32             ReadBytes    = 1;
-  CONST UINT8        *MatchProp;
-  INT32              MatchLen     = 0;
-  CONST UINT8        *MaskProp;
-  INT32              MaskLen      = 0;
-  UINT8              RegBuf[2];
-  UINT8              Data[MAX_READ_BYTES];
-  UINTN              Idx;
-  EFI_STATUS         Status;
+  CONST VOID    *Dtbo      = Cand->Dtbo;
+  INT32         ProbeNode  = Cand->ProbeNode;
+  CONST CHAR8   *ClkOwnerSym;
+  CONST CHAR8   *ClkPinctrl;
+  UINT32        ClkRateHz    = 0;
+  UINT32        ClkDelayMs   = 0;
+  BOOLEAN       Matched      = FALSE;
+  CONST UINT32  *AbsentAddrs;
+  INT32         AbsentLen    = 0;
+  CONST UINT32  *Addrs;
+  INT32         AddrsLen     = 0;
+  UINT32        RegAddr      = 0;
+  UINT32        RegBytes     = 1;
+  UINT32        ReadBytes    = 1;
+  UINT32        ReadDelayMs  = 0;
+  CONST UINT8   *MatchProp;
+  INT32         MatchLen     = 0;
+  CONST UINT8   *MaskProp;
+  INT32         MaskLen      = 0;
+  UINT8         RegBuf[2];
+  UINT8         Data[MAX_READ_BYTES];
+  UINTN         Idx;
+  EFI_STATUS    Status;
 
-  *MatchedAddr = 0;
-  *ReadOutLen  = 0;
+  ZeroMem (State, sizeof (*State));
+  State->ClkOwnerNode = -1;
+  *MatchedAddr        = 0;
+  *ReadOutLen         = 0;
 
   //
   // 1. Power rails + optional pre-clock GPIO assertion (e.g. sensor PWDN/RST).
@@ -406,24 +407,24 @@ ProbeOverlay (
   //
   // 2. Optional sensor MCLK / probe clock via FdtDeviceLib.
   //
-  ClkOwnerSym     = FdtGetProp (Dtbo, ProbeNode, "clock-owner", NULL);
-  ClkName         = FdtGetProp (Dtbo, ProbeNode, "clock-name", NULL);
-  ClkPinctrl      = FdtGetProp (Dtbo, ProbeNode, "clock-pinctrl-state", NULL);
-  ClkPinctrlSleep = FdtGetProp (Dtbo, ProbeNode, "clock-pinctrl-sleep", NULL);
+  ClkOwnerSym            = OverlayGetPropString (Dtbo, ProbeNode, "clock-owner");
+  State->ClkName         = OverlayGetPropString (Dtbo, ProbeNode, "clock-name");
+  ClkPinctrl             = OverlayGetPropString (Dtbo, ProbeNode, "clock-pinctrl-state");
+  State->ClkPinctrlSleep = OverlayGetPropString (Dtbo, ProbeNode, "clock-pinctrl-sleep");
   if (ClkOwnerSym != NULL) {
-    ClkOwnerNode = OverlayResolveSymbol (BaseFdt, ClkOwnerSym);
-    if (ClkOwnerNode >= 0) {
+    State->ClkOwnerNode = OverlayResolveSymbol (BaseFdt, ClkOwnerSym);
+    if (State->ClkOwnerNode >= 0) {
       if (ClkPinctrl != NULL) {
-        (VOID)FdtDeviceSetPinctrlState (BaseFdt, ClkOwnerNode, ClkPinctrl);
+        (VOID)FdtDeviceSetPinctrlState (BaseFdt, State->ClkOwnerNode, ClkPinctrl);
       }
 
-      if (ClkName != NULL) {
+      if (State->ClkName != NULL) {
         if (!EFI_ERROR (FdtHelperGetU32 (Dtbo, ProbeNode, "clock-rate-hz", &ClkRateHz)) && (ClkRateHz > 0)) {
-          (VOID)FdtDeviceSetClockRate (BaseFdt, ClkOwnerNode, ClkName, ClkRateHz);
+          (VOID)FdtDeviceSetClockRate (BaseFdt, State->ClkOwnerNode, State->ClkName, ClkRateHz);
         }
 
-        if (!EFI_ERROR (FdtDeviceEnableClock (BaseFdt, ClkOwnerNode, ClkName, TRUE))) {
-          ClkStarted = TRUE;
+        if (!EFI_ERROR (FdtDeviceEnableClock (BaseFdt, State->ClkOwnerNode, State->ClkName, TRUE))) {
+          State->ClkStarted = TRUE;
         }
       }
 
@@ -442,16 +443,16 @@ ProbeOverlay (
   // 4. Open probe I2C bus (reuses existing FDT_I2C_BUS_PROTOCOL or temporarily
   //    brings up a disabled sunxi-twi-v101).
   //
-  Status = OverlayProbeI2cOpen (BaseFdt, Dtbo, ProbeNode, &I2c);
+  Status = OverlayProbeI2cOpen (BaseFdt, Dtbo, ProbeNode, &State->I2c);
   if (EFI_ERROR (Status)) {
     goto Cleanup;
   }
 
-  I2cOpened = TRUE;
+  State->I2cOpened = TRUE;
 
   //
-  // 5. Optional absent-address check (e.g. distinguish Radxa 8HD from RPi Display 2
-  //    which has an MCU at 0x45 alongside GT911 at 0x5D).
+  // 5. Optional absent-address check (non-destructive 1-byte read, e.g. to
+  //    distinguish Radxa 8HD from RPi Display 2 which has an MCU at 0x45).
   //
   AbsentAddrs = FdtGetProp (Dtbo, ProbeNode, "i2c-absent-addrs", &AbsentLen);
   if ((AbsentAddrs != NULL) && (AbsentLen >= (INT32)sizeof (UINT32))) {
@@ -459,7 +460,7 @@ ProbeOverlay (
     for (Idx = 0; Idx < AbsentCount; Idx++) {
       UINT16  AbsAddr = (UINT16)Fdt32ToCpu (AbsentAddrs[Idx]);
       UINT8   Dummy   = 0;
-      if (!EFI_ERROR (OverlayProbeI2cTransfer (&I2c, AbsAddr, &Dummy, 1, NULL, 0))) {
+      if (!EFI_ERROR (OverlayProbeI2cTransfer (&State->I2c, AbsAddr, NULL, 0, &Dummy, 1))) {
         DEBUG ((DEBUG_INFO, "FdtOverlay: [%a] skipped (absent-addr 0x%02x ACKed)\n", Cand->Title, AbsAddr));
         goto Cleanup;
       }
@@ -477,17 +478,20 @@ ProbeOverlay (
   (VOID)FdtHelperGetU32 (Dtbo, ProbeNode, "i2c-reg", &RegAddr);
   (VOID)FdtHelperGetU32 (Dtbo, ProbeNode, "i2c-reg-bytes", &RegBytes);
   (VOID)FdtHelperGetU32 (Dtbo, ProbeNode, "i2c-read-bytes", &ReadBytes);
-  if ((RegBytes != 1) && (RegBytes != 2)) {
-    RegBytes = 1;
+  (VOID)FdtHelperGetU32 (Dtbo, ProbeNode, "i2c-read-delay-ms", &ReadDelayMs);
+  if (RegBytes > 2) {
+    DEBUG ((DEBUG_WARN, "FdtOverlay: [%a] unsupported i2c-reg-bytes=%u\n", Cand->Title, RegBytes));
+    goto Cleanup;
   }
 
   if ((ReadBytes == 0) || (ReadBytes > MAX_READ_BYTES)) {
-    ReadBytes = 1;
+    DEBUG ((DEBUG_WARN, "FdtOverlay: [%a] unsupported i2c-read-bytes=%u\n", Cand->Title, ReadBytes));
+    goto Cleanup;
   }
 
   if (RegBytes == 1) {
     RegBuf[0] = (UINT8)(RegAddr & 0xFFU);
-  } else {
+  } else if (RegBytes == 2) {
     RegBuf[0] = (UINT8)((RegAddr >> 8) & 0xFFU);
     RegBuf[1] = (UINT8)(RegAddr & 0xFFU);
   }
@@ -500,12 +504,40 @@ ProbeOverlay (
     for (Idx = 0; Idx < AddrCount; Idx++) {
       UINT16  Addr7 = (UINT16)Fdt32ToCpu (Addrs[Idx]);
       ZeroMem (Data, ReadBytes);
-      Status = OverlayProbeI2cTransfer (&I2c, Addr7, RegBuf, RegBytes, Data, ReadBytes);
+      if ((ReadDelayMs > 0) && (RegBytes > 0)) {
+        //
+        // Split write + STOP + delay + read for MCUs (e.g. RPi Display 2
+        // regulator MCU) that do not support combined repeated-start reads.
+        //
+        Status = OverlayProbeI2cTransfer (&State->I2c, Addr7, RegBuf, RegBytes, NULL, 0);
+        if (!EFI_ERROR (Status)) {
+          MicroSecondDelay ((UINTN)ReadDelayMs * 1000);
+          Status = OverlayProbeI2cTransfer (&State->I2c, Addr7, NULL, 0, Data, ReadBytes);
+        }
+      } else {
+        Status = OverlayProbeI2cTransfer (
+                   &State->I2c,
+                   Addr7,
+                   (RegBytes > 0) ? RegBuf : NULL,
+                   RegBytes,
+                   Data,
+                   ReadBytes
+                   );
+      }
+
       if (EFI_ERROR (Status)) {
         continue;
       }
 
-      if (MatchI2cPattern (Data, ReadBytes, MatchProp, (MatchLen > 0) ? (UINTN)MatchLen : 0, MaskProp, (MaskLen > 0) ? (UINTN)MaskLen : 0)) {
+      if (OverlayMatchI2cPattern (
+            Data,
+            ReadBytes,
+            MatchProp,
+            (MatchLen > 0) ? (UINTN)MatchLen : 0,
+            MaskProp,
+            (MaskLen > 0) ? (UINTN)MaskLen : 0
+            ))
+      {
         Matched      = TRUE;
         *MatchedAddr = Addr7;
         CopyMem (ReadOut, Data, ReadBytes);
@@ -516,45 +548,11 @@ ProbeOverlay (
   }
 
 Cleanup:
-  if (I2cOpened) {
-    OverlayProbeI2cClose (&I2c, Matched);
-  }
-
   if (!Matched) {
-    RunGpioSequence (BaseFdt, Dtbo, ProbeNode, "gpio-cleanup");
-    if (ClkStarted && (ClkOwnerNode >= 0) && (ClkName != NULL)) {
-      (VOID)FdtDeviceEnableClock (BaseFdt, ClkOwnerNode, ClkName, FALSE);
-    }
-
-    if ((ClkOwnerNode >= 0) && (ClkPinctrlSleep != NULL)) {
-      (VOID)FdtDeviceSetPinctrlState (BaseFdt, ClkOwnerNode, ClkPinctrlSleep);
-    }
+    CleanupProbeHardware (BaseFdt, Cand, State, FALSE);
   }
 
   return Matched;
-}
-
-STATIC
-BOOLEAN
-IsSlotClaimed (
-  IN CONST CHAR8 *CONST  *Claimed,
-  IN UINTN               ClaimedCount,
-  IN CONST CHAR8         *Slot
-  )
-{
-  UINTN  Idx;
-
-  if ((Slot == NULL) || (Slot[0] == '\0')) {
-    return FALSE;
-  }
-
-  for (Idx = 0; Idx < ClaimedCount; Idx++) {
-    if (AsciiStrCmp (Claimed[Idx], Slot) == 0) {
-      return TRUE;
-    }
-  }
-
-  return FALSE;
 }
 
 STATIC
@@ -563,23 +561,25 @@ LoadAndApplyOverlays (
   IN VOID  *BaseFdt
   )
 {
-  EFI_HANDLE                     *FvHandles = NULL;
-  UINTN                          FvCount    = 0;
-  UINTN                          FvIdx;
-  CONST CHAR8                    *BoardCompat;
-  INT32                          BoardCompatLen;
-  OVERLAY_CANDIDATE              Candidates[MAX_OVERLAYS];
-  UINTN                          CandCount = 0;
-  CONST CHAR8                    *ClaimedSlots[MAX_CLAIMED_SLOTS];
-  UINTN                          ClaimedCount = 0;
-  UINTN                          AppliedCount = 0;
-  UINTN                          I;
-  UINTN                          J;
-  EFI_STATUS                     Status;
+  EFI_HANDLE         *FvHandles = NULL;
+  UINTN              FvCount    = 0;
+  UINTN              FvIdx;
+  CONST CHAR8        *BoardCompat;
+  INT32              BoardCompatLen;
+  OVERLAY_CANDIDATE  Candidates[MAX_OVERLAYS];
+  UINTN              CandCount = 0;
+  CONST CHAR8        *ClaimedSlots[MAX_CLAIMED_SLOTS];
+  UINTN              ClaimedSlotCount = 0;
+  CONST CHAR8        *ClaimedExclusive[MAX_CLAIMED_EXCLUSIVE];
+  UINTN              ClaimedExclusiveCount = 0;
+  UINTN              AppliedCount          = 0;
+  UINTN              I;
+  UINTN              J;
+  EFI_STATUS         Status;
 
   BoardCompat = FdtGetProp (BaseFdt, 0, "compatible", &BoardCompatLen);
-  if ((BoardCompat == NULL) || (BoardCompatLen <= 0)) {
-    DEBUG ((DEBUG_WARN, "FdtOverlay: base FDT has no root compatible\n"));
+  if ((BoardCompat == NULL) || (BoardCompatLen <= 1) || (BoardCompat[BoardCompatLen - 1] != '\0')) {
+    DEBUG ((DEBUG_WARN, "FdtOverlay: base FDT has no valid root compatible\n"));
     return;
   }
 
@@ -597,15 +597,17 @@ LoadAndApplyOverlays (
     }
 
     for (Instance = 0; CandCount < MAX_OVERLAYS; Instance++) {
-      VOID    *Buf = NULL;
-      UINTN   Size = 0;
-      UINT32  Auth = 0;
-      INT32   ProbeNode;
-      INT32   MetaNode;
+      VOID         *Buf = NULL;
+      UINTN        Size = 0;
+      UINT32       Auth = 0;
+      INT32        ProbeNode;
+      INT32        MetaNode;
       CONST CHAR8  *OvCompat;
       INT32        OvCompatLen;
       CONST CHAR8  *Title;
       CONST CHAR8  *Slot;
+      CONST CHAR8  *Exclusive;
+      INT32        ExclusiveLen;
       UINT32       Priority;
 
       Status = Fv->ReadSection (
@@ -621,7 +623,11 @@ LoadAndApplyOverlays (
         break;
       }
 
-      if ((Buf == NULL) || (Size < sizeof (FDT_HEADER)) || (FdtCheckHeader (Buf) != 0)) {
+      if ((Buf == NULL) ||
+          (Size < sizeof (FDT_HEADER)) ||
+          (FdtCheckHeader (Buf) != 0) ||
+          (FdtTotalSize (Buf) > Size))
+      {
         if (Buf != NULL) {
           FreePool (Buf);
         }
@@ -635,32 +641,41 @@ LoadAndApplyOverlays (
         continue;
       }
 
-      MetaNode = FdtPathOffset (Buf, "/metadata");
-      OvCompat = FdtGetProp (Buf, ProbeNode, "compatible", &OvCompatLen);
+      MetaNode    = FdtPathOffset (Buf, "/metadata");
+      OvCompatLen = 0;
+      OvCompat    = FdtGetProp (Buf, ProbeNode, "compatible", &OvCompatLen);
       if ((OvCompat == NULL) && (MetaNode >= 0)) {
         OvCompat = FdtGetProp (Buf, MetaNode, "compatible", &OvCompatLen);
       }
 
-      if (!StringListsIntersect (OvCompat, OvCompatLen, BoardCompat, BoardCompatLen)) {
+      if (!OverlayStringListsIntersect (OvCompat, OvCompatLen, BoardCompat, BoardCompatLen)) {
         FreePool (Buf);
         continue;
       }
 
-      Title = (MetaNode >= 0) ? FdtGetProp (Buf, MetaNode, "title", NULL) : NULL;
+      Title = (MetaNode >= 0) ? OverlayGetPropString (Buf, MetaNode, "title") : NULL;
       if (Title == NULL) {
-        Title = FdtGetProp (Buf, ProbeNode, "title", NULL);
+        Title = OverlayGetPropString (Buf, ProbeNode, "title");
       }
 
-      Slot     = FdtGetProp (Buf, ProbeNode, "slot", NULL);
+      Slot         = OverlayGetPropString (Buf, ProbeNode, "slot");
+      ExclusiveLen = 0;
+      Exclusive    = (MetaNode >= 0) ? FdtGetProp (Buf, MetaNode, "exclusive", &ExclusiveLen) : NULL;
+      if (Exclusive == NULL) {
+        Exclusive = FdtGetProp (Buf, ProbeNode, "exclusive", &ExclusiveLen);
+      }
+
       Priority = 100;
       (VOID)FdtHelperGetU32 (Buf, ProbeNode, "priority", &Priority);
 
-      Candidates[CandCount].Dtbo      = Buf;
-      Candidates[CandCount].DtboSize  = Size;
-      Candidates[CandCount].ProbeNode = ProbeNode;
-      Candidates[CandCount].Priority  = Priority;
-      Candidates[CandCount].Title     = (Title != NULL) ? Title : "(unnamed overlay)";
-      Candidates[CandCount].Slot      = (Slot != NULL) ? Slot : "";
+      Candidates[CandCount].Dtbo         = Buf;
+      Candidates[CandCount].DtboSize     = Size;
+      Candidates[CandCount].ProbeNode    = ProbeNode;
+      Candidates[CandCount].Priority     = Priority;
+      Candidates[CandCount].Title        = (Title != NULL) ? Title : "(unnamed overlay)";
+      Candidates[CandCount].Slot         = (Slot != NULL) ? Slot : "";
+      Candidates[CandCount].Exclusive    = Exclusive;
+      Candidates[CandCount].ExclusiveLen = (Exclusive != NULL) ? ExclusiveLen : 0;
       CandCount++;
     }
   }
@@ -684,19 +699,35 @@ LoadAndApplyOverlays (
   DEBUG ((DEBUG_INFO, "FdtOverlay: %u compatible overlay(s) loaded for \"%a\"\n", (UINT32)CandCount, BoardCompat));
 
   for (I = 0; I < CandCount; I++) {
-    UINT16  MatchedAddr = 0;
-    UINT8   ReadOut[MAX_READ_BYTES];
-    UINTN   ReadOutLen  = 0;
+    OVERLAY_PROBE_STATE  ProbeState;
+    CONST CHAR8          *ConflictTok = NULL;
+    UINT16               MatchedAddr  = 0;
+    UINT8                ReadOut[MAX_READ_BYTES];
+    UINTN                ReadOutLen   = 0;
 
-    if (IsSlotClaimed (ClaimedSlots, ClaimedCount, Candidates[I].Slot)) {
+    if (OverlayIsTokenClaimed (ClaimedSlots, ClaimedSlotCount, Candidates[I].Slot)) {
       continue;
     }
 
-    if (!ProbeOverlay (BaseFdt, &Candidates[I], &MatchedAddr, ReadOut, &ReadOutLen)) {
+    if (OverlayHasExclusiveConflict (
+          ClaimedExclusive,
+          ClaimedExclusiveCount,
+          Candidates[I].Exclusive,
+          Candidates[I].ExclusiveLen,
+          &ConflictTok
+          ))
+    {
+      DEBUG ((DEBUG_INFO, "FdtOverlay: [%a] skipped (exclusive resource \"%a\" already claimed)\n",
+        Candidates[I].Title, ConflictTok));
+      continue;
+    }
+
+    if (!ProbeOverlay (BaseFdt, &Candidates[I], &ProbeState, &MatchedAddr, ReadOut, &ReadOutLen)) {
       continue;
     }
 
     Status = FdtOverlayApply (BaseFdt, Candidates[I].Dtbo, Candidates[I].DtboSize);
+    CleanupProbeHardware (BaseFdt, &Candidates[I], &ProbeState, !EFI_ERROR (Status));
     if (EFI_ERROR (Status)) {
       DEBUG ((DEBUG_ERROR, "FdtOverlay: matched \"%a\" (slot=%a addr=0x%02x) but apply failed: %r\n",
         Candidates[I].Title, Candidates[I].Slot, MatchedAddr, Status));
@@ -714,8 +745,19 @@ LoadAndApplyOverlays (
       (ReadOutLen > 3) ? ReadOut[3] : 0));
 
     AppliedCount++;
-    if ((Candidates[I].Slot[0] != '\0') && (ClaimedCount < MAX_CLAIMED_SLOTS)) {
-      ClaimedSlots[ClaimedCount++] = Candidates[I].Slot;
+    if ((Candidates[I].Slot[0] != '\0') && (ClaimedSlotCount < MAX_CLAIMED_SLOTS)) {
+      ClaimedSlots[ClaimedSlotCount++] = Candidates[I].Slot;
+    }
+
+    if (!OverlayRecordExclusiveTokens (
+           ClaimedExclusive,
+           &ClaimedExclusiveCount,
+           MAX_CLAIMED_EXCLUSIVE,
+           Candidates[I].Exclusive,
+           Candidates[I].ExclusiveLen
+           ))
+    {
+      DEBUG ((DEBUG_WARN, "FdtOverlay: claimed-exclusive table full (%u entries)\n", (UINT32)MAX_CLAIMED_EXCLUSIVE));
     }
   }
 
