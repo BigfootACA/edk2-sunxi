@@ -14,7 +14,8 @@
   Apply a compiled Device Tree Overlay (.dtbo) onto a writable base FDT
   in-place. The base FDT must have been opened with enough padding (e.g.
   via FdtOpenInto) to absorb the merged nodes, properties, and symbols.
-  The caller's Dtbo buffer is not modified.
+  Application is atomic: on any error the base FDT is left unmodified, and
+  the caller's Dtbo buffer is never modified.
 
   @param[in,out] Fdt       Writable base device tree blob.
   @param[in]     Dtbo      Compiled device tree overlay blob (.dtbo).

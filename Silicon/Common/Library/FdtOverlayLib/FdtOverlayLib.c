@@ -1,6 +1,7 @@
 /** @file
   Thin UEFI wrapper around libfdt's fdt_overlay_apply() (already compiled
-  into MdePkg's BaseFdtLib).
+  into MdePkg's BaseFdtLib), with atomic rollback protection so a failed
+  overlay application never corrupts the live base FDT.
 
   Copyright (c) 2026, edk2-sunxi contributors. All rights reserved.<BR>
   SPDX-License-Identifier: GPL-2.0-or-later
@@ -28,10 +29,6 @@ fdt_strerror (
   int  errval
   );
 
-#define LIBFDT_ERR_NOTFOUND    1
-#define LIBFDT_ERR_NOSPACE     3
-#define LIBFDT_ERR_BADOVERLAY  17
-
 EFI_STATUS
 EFIAPI
 FdtOverlayApply (
@@ -40,8 +37,11 @@ FdtOverlayApply (
   IN     UINTN       DtboSize
   )
 {
+  VOID    *WorkFdt;
   VOID    *DtboCopy;
-  UINT32  TotalSize;
+  UINT32  FdtSize;
+  UINT32  DtboTotalSize;
+  UINT32  MergedSize;
   int     Ret;
 
   if ((Fdt == NULL) || (Dtbo == NULL) || (DtboSize < sizeof (FDT_HEADER))) {
@@ -52,34 +52,62 @@ FdtOverlayApply (
     return EFI_INVALID_PARAMETER;
   }
 
-  TotalSize = FdtTotalSize (Dtbo);
-  if ((TotalSize == 0) || (TotalSize > DtboSize)) {
+  FdtSize = FdtTotalSize (Fdt);
+  if (FdtSize < sizeof (FDT_HEADER)) {
+    return EFI_INVALID_PARAMETER;
+  }
+
+  DtboTotalSize = FdtTotalSize (Dtbo);
+  if ((DtboTotalSize < sizeof (FDT_HEADER)) || (DtboTotalSize > DtboSize)) {
     return EFI_INVALID_PARAMETER;
   }
 
   //
-  // fdt_overlay_apply() patches phandles inside fdto in-place before merging;
-  // copy to a writable scratch buffer so FV-backed blobs stay intact.
+  // libfdt's fdt_overlay_apply() mutates both fdt and fdto in-place and erases
+  // fdt's magic on any error. Work on scratch copies and commit back only on
+  // complete success so a failing overlay never damages the live HOB FDT.
   //
-  DtboCopy = AllocateCopyPool (TotalSize, Dtbo);
-  if (DtboCopy == NULL) {
+  WorkFdt = AllocateCopyPool (FdtSize, Fdt);
+  if (WorkFdt == NULL) {
     return EFI_OUT_OF_RESOURCES;
   }
 
-  Ret = fdt_overlay_apply (Fdt, DtboCopy);
+  DtboCopy = AllocateCopyPool (DtboTotalSize, Dtbo);
+  if (DtboCopy == NULL) {
+    FreePool (WorkFdt);
+    return EFI_OUT_OF_RESOURCES;
+  }
+
+  Ret = fdt_overlay_apply (WorkFdt, DtboCopy);
   FreePool (DtboCopy);
 
   if (Ret == 0) {
+    if ((FdtCheckHeader (WorkFdt) != 0) ||
+        ((MergedSize = FdtTotalSize (WorkFdt)) < sizeof (FDT_HEADER)) ||
+        (MergedSize > FdtSize))
+    {
+      FreePool (WorkFdt);
+      DEBUG ((DEBUG_ERROR, "%a: merged FDT failed post-apply header check\n", __func__));
+      return EFI_DEVICE_ERROR;
+    }
+
+    CopyMem (Fdt, WorkFdt, MergedSize);
+    FreePool (WorkFdt);
     return EFI_SUCCESS;
   }
 
+  FreePool (WorkFdt);
   DEBUG ((DEBUG_ERROR, "%a: fdt_overlay_apply failed: %d (%a)\n", __func__, Ret, fdt_strerror (Ret)));
   switch (-Ret) {
-    case LIBFDT_ERR_NOSPACE:
+    case FDT_ERR_NOSPACE:
+    case FDT_ERR_NOPHANDLES:
       return EFI_OUT_OF_RESOURCES;
-    case LIBFDT_ERR_NOTFOUND:
+    case FDT_ERR_NOTFOUND:
       return EFI_NOT_FOUND;
-    case LIBFDT_ERR_BADOVERLAY:
+    case FDT_ERR_BADOVERLAY:
+    case FDT_ERR_BADPHANDLE:
+    case FDT_ERR_BADVALUE:
+    case FDT_ERR_TRUNCATED:
       return EFI_INVALID_PARAMETER;
     default:
       return EFI_DEVICE_ERROR;
