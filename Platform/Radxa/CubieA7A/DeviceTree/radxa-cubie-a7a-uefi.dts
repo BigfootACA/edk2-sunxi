@@ -82,6 +82,13 @@
 	status = "okay";
 };
 
+/* A733 GPADC0 has 7 channels (0..6); clamp the vendor tree's 8-channel setting. */
+&gpadc0 {
+	channel_num = <7>;
+	channel_select = <0x7f>;
+	channel_data_select = <0x7f>;
+};
+
 /* GIC maintenance interrupt (PPI 9) for EL2; unused top 40 SPIs serve as PCIe MBIs. */
 &gic {
 	interrupts = <GIC_PPI 9 IRQ_TYPE_LEVEL_HIGH>;

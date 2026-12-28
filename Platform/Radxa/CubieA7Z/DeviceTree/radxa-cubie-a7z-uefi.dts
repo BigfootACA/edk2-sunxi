@@ -73,9 +73,11 @@
 	};
 };
 
-/* GIC maintenance interrupt (PPI 9), missing from the vendor tree; EL2 needs it. */
+/* GIC maintenance interrupt (PPI 9) for EL2; unused top 40 SPIs serve as PCIe MBIs. */
 &gic {
 	interrupts = <GIC_PPI 9 IRQ_TYPE_LEVEL_HIGH>;
+	mbi-ranges = <248 40>;
+	mbi-alias = <0x0 0x03400000>;
 };
 
 /* OP-TEE static shared memory; its first 12 KiB are the fTPM CRB window. */
