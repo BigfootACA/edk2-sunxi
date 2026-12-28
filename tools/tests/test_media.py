@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zlib
 
 import helpers
 from helpers import (TOOLS_DIR, requires_vendor, run_cli, synthetic_boot0,
@@ -295,18 +296,81 @@ class FlashScriptTests(unittest.TestCase):
         with open(self.dev, "rb") as f:
             self.assertEqual(f.read(), before)
 
-    def write_gpt(self, first, last, block=512):
-        """A GPT with one partition, first..last in blocks of `block`."""
+    def write_gpt(self, first, last, block=512, count=128, disk_size=128 * MIB):
+        """Primary GPT for an image prefix. All LBAs use `block` bytes."""
         entry = (b"\x01" * 16 + b"\x02" * 16 + struct.pack("<QQQ", first, last, 0)
                  + "ESP".encode("utf-16-le").ljust(72, b"\0"))
-        head = (b"EFI PART" + bytes(64) + struct.pack("<QII", 2, 128, 128))
+        table = entry.ljust(count * 128, b"\0")
+        blocks = (len(table) + block - 1) // block
+        backup = disk_size // block - 1
+        head = bytearray(struct.pack(
+            "<8s4I4Q16sQ3I", b"EFI PART", 0x10000, 92, 0, 0, 1, backup,
+            2 + blocks, backup - 1 - blocks, b"\x03" * 16, 2, count, 128,
+            zlib.crc32(table)))
+        struct.pack_into("<I", head, 16, zlib.crc32(head))
         with open(self.dev, "r+b") as f:
             f.seek(block)
             f.write(head)
             f.seek(2 * block)
-            f.write(entry)
+            f.write(table)
             f.seek(0)
             return f.read()
+
+    def test_gpt_array_at_boot0_boundary(self):
+        for block in (512, 4096):
+            # The largest entry array ending at the SD BOOT0 boundary
+            # is allowed. One more entry consumes part of the next block.
+            fits = (128 * 1024 - 2 * block) // 128
+            for count in (fits, fits + 1):
+                with self.subTest(block=block, count=count):
+                    with open(self.dev, "wb") as f:
+                        f.truncate(DISK_SIZE)
+                    before = self.write_gpt(16 * MIB // block, 32 * MIB // block, block, count)
+                    proc = self.flash("-y", "sd", self.dev, self.out)
+                    if count == fits:
+                        self.assertEqual(proc.returncode, 0, proc.stderr)
+                    else:
+                        self.assertIn("boot0", proc.stderr)
+                        self.assertIn("overlap GPT metadata", proc.stderr)
+                        self.assertNotEqual(proc.returncode, 0)
+                        with open(self.dev, "rb") as f:
+                            self.assertEqual(f.read(), before)
+
+    def test_gpt_backup_overlaps_package(self):
+        before = self.write_gpt(2048, 4095, disk_size=12 * MIB + 16384)
+        proc = self.flash("-y", "sd", self.dev, self.out)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("boot_package", proc.stderr)
+        self.assertIn("overlap GPT metadata", proc.stderr)
+        with open(self.dev, "rb") as f:
+            self.assertEqual(f.read(), before)
+
+    def test_invalid_gpt_crc_preserves_disk(self):
+        for offset, msg in ((512 + 16, "header"), (1024 + 56, "partition array")):
+            with self.subTest(offset=offset):
+                self.write_gpt(32768, 65535)
+                with open(self.dev, "r+b") as f:
+                    f.seek(offset)
+                    value = f.read(1)[0]
+                    f.seek(offset)
+                    f.write(bytes([value ^ 1]))
+                    f.seek(0)
+                    before = f.read()
+                proc = self.flash("-y", "ufs", self.dev, self.out)
+                self.assertNotEqual(proc.returncode, 0)
+                self.assertIn(msg, proc.stderr)
+                self.assertIn("CRC", proc.stderr)
+                with open(self.dev, "rb") as f:
+                    self.assertEqual(f.read(), before)
+
+    def test_gpt_partition_extents(self):
+        # Real header and table checksums, but inconsistent LBAs.
+        for first, last in ((1, 15), (65536, 65535), (32768, 262143)):
+            with self.subTest(first=first, last=last):
+                self.write_gpt(first, last)
+                with open(self.dev, "rb") as f, self.assertRaisesRegex(
+                        media.MediaError, "invalid extent of GPT partition 1"):
+                    media.read_partitions(f)
 
     def test_refuses_to_overwrite_a_partition(self):
         # The ESP of a normal installer: 1 MiB, right over the UFS boot0.

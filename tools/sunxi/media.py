@@ -8,6 +8,7 @@ SD/eMMC/UFS, and at fixed offsets inside the SPI NOR.
 import re
 import shlex
 import struct
+import zlib
 from dataclasses import dataclass
 
 from . import SunxiError, headers, toc1
@@ -83,43 +84,61 @@ class Partition:
     end: int  # bytes, exclusive
 
 
+@dataclass(frozen=True)
+class _GptLayout:
+    partitions: list[Partition]
+    entries_end: int  # first byte after the primary array's last block
+    usable_end: int   # first byte after the last usable block
+
+
 def _read_at(dev, offset, length):
     dev.seek(offset)
     return dev.read(length)
 
 
-def _gpt_partitions(dev):
-    """The GPT partitions, or None without a GPT. The header is in LBA 1, so
-    its place gives the logical block size (UFS: 4096)."""
+def _gpt_layout(dev):
+    """Return the GPT layout or None. The header at LBA 1 identifies
+    the logical block size, including 4 KiB UFS images."""
     for block in (512, 4096):
-        head = _read_at(dev, block, 92)
-        if len(head) < 92 or head[:8] != b"EFI PART":
+        head = _read_at(dev, block, block)
+        if head[:8] != b"EFI PART":
             continue
-        entries, count, size = struct.unpack_from("<QII", head, 72)
-        if not 128 <= size <= 4096 or count > 4096:
+        if len(head) < 92:
+            raise MediaError("the GPT header is truncated")
+        length, crc = struct.unpack_from("<II", head, 12)
+        if not 92 <= length <= len(head) or zlib.crc32(
+                head[:16] + bytes(4) + head[20:length]) != crc:
+            raise MediaError("invalid GPT header size or CRC")
+        current, backup, first_lba, last_lba = struct.unpack_from("<4Q", head, 24)
+        entries, count, size, table_crc = struct.unpack_from("<QIII", head, 72)
+        end_lba = entries + (count * size + block - 1) // block
+        if (current != 1 or entries < 2 or not 128 <= size <= 4096 or
+                size % 8 or not 1 <= count <= 4096 or
+                not end_lba <= first_lba <= last_lba < backup):
             raise MediaError("the GPT header is damaged")
         table = _read_at(dev, entries * block, count * size)
         if len(table) < count * size:
             raise MediaError("the GPT partition array cannot be read")
+        if zlib.crc32(table) != table_crc:
+            raise MediaError("invalid GPT partition array CRC")
         parts = []
         for i in range(count):
             entry = table[i * size:(i + 1) * size]
             if not any(entry[:16]):
                 continue
             first, last = struct.unpack_from("<QQ", entry, 32)
+            if not first_lba <= first <= last <= last_lba:
+                raise MediaError(f"invalid extent of GPT partition {i + 1}")
             label = entry[56:128].decode("utf-16-le", "replace").split("\0")[0]
             parts.append(Partition(f"{i + 1} ({label})" if label else f"{i + 1}",
                                    first * block, (last + 1) * block))
-        return parts
+        # Match OpteeSuppDtCheckArea. A larger entry array can extend
+        # into BOOT0 even if partition 1 starts well beyond the firmware.
+        return _GptLayout(parts, end_lba * block, (last_lba + 1) * block)
     return None
 
 
-def read_partitions(dev, block=SECTOR):
-    """Partitions of the disk open as `dev` (binary file); [] without a
-    partition table. `block` is the logical block size, for an MBR."""
-    parts = _gpt_partitions(dev)
-    if parts is not None:
-        return parts
+def _mbr_partitions(dev, block):
     mbr = _read_at(dev, 0, 512)
     if len(mbr) < 512 or mbr[510:] != b"\x55\xaa":
         return []
@@ -140,15 +159,27 @@ def read_partitions(dev, block=SECTOR):
     return parts
 
 
+def read_partitions(dev, block=SECTOR):
+    """Partitions of the disk open as `dev` (binary file); [] without a
+    partition table. `block` is the logical block size, for an MBR."""
+    gpt = _gpt_layout(dev)
+    return gpt.partitions if gpt else _mbr_partitions(dev, block)
+
+
 def check_partitions(media, boot0, package, dev, block=SECTOR):
-    """Raise MediaError if boot0 or package would overwrite a partition."""
+    """Refuse writes that would overwrite a partition or GPT metadata."""
     lay = MEDIA[media]
     if lay.mtd:
         return
+    gpt = _gpt_layout(dev)
+    parts = gpt.partitions if gpt else _mbr_partitions(dev, block)
     for what, start, data in (("boot0", lay.boot0_offset, boot0),
                               ("boot_package", lay.package_offset, package)):
         end = start + len(data)
-        for part in read_partitions(dev, block):
+        if gpt and (start < gpt.entries_end or end > gpt.usable_end):
+            raise MediaError(f"{what} (0x{start:x}..0x{end:x}) would "
+                             "overlap GPT metadata")
+        for part in parts:
             if part.start < end and start < part.end:
                 raise MediaError(
                     f"{what} (0x{start:x}..0x{end:x}) would overwrite "

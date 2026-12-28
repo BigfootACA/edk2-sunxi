@@ -89,8 +89,8 @@ def make_parser():
     p.add_argument("--media", required=True, choices=choices)
     p.add_argument("--boot0", required=True)
     p.add_argument("--package", required=True)
-    p.add_argument("--device", help="disk or image: also check that no "
-                                    "partition of it would be overwritten")
+    p.add_argument("--device", help="disk or image: also check for writes "
+                                    "over partitions or GPT metadata")
     p.set_defaults(func=cmd_check)
 
     p = sub.add_parser("layout", help="print the dd commands for a media")
