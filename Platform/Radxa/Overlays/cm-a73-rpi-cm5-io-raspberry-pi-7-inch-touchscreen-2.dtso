@@ -30,9 +30,12 @@
 		i2c-clock-hz = <100000>;
 		i2c-supply = "reg_dc1sw2";
 		i2c-addrs = <0x45>;
-		i2c-reg = <0x01>;
+		i2c-reg = <0x01>; /* RPi Display 2 MCU REG_ID */
 		i2c-reg-bytes = <1>;
 		i2c-read-bytes = <1>;
+		i2c-read-delay-ms = <10>;
+		i2c-mask = [0F];
+		i2c-match = [01 04]; /* 7-inch Display 2 revisions (0x01, 0x04) */
 
 		i2c-pinctrl {
 			pins = "PE10", "PE11";

@@ -30,6 +30,7 @@
 			PD 18 0 55
 			PD 18 2 100
 		>;
+		gpio-cleanup = <PD 19 2 0  PD 18 2 0  PD 15 2 0>;
 		i2c-bus = "twi2";
 		i2c-clock-hz = <100000>;
 		i2c-supply = "reg_bldo2";

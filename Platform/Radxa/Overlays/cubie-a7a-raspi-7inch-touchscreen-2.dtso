@@ -34,6 +34,9 @@ Connect DSI0 and supply the display with 5V.";
 		i2c-reg = <0x01>; /* RPi Display 2 MCU REG_ID */
 		i2c-reg-bytes = <1>;
 		i2c-read-bytes = <1>;
+		i2c-read-delay-ms = <10>;
+		i2c-mask = [0F];
+		i2c-match = [01 04]; /* 7-inch Display 2 revisions (0x01, 0x04) */
 
 		i2c-pinctrl {
 			pins = "PD16", "PD17";
