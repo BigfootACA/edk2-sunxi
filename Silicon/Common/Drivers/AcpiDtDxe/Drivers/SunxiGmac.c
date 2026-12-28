@@ -21,6 +21,62 @@
 #define EQOS_MAC_ADDRESS0_HIGH 0x0300
 #define EQOS_MAC_ADDRESS0_LOW  0x0304
 
+#define SUN60IW2_CCU_COMPAT    "allwinner,sun60iw2-ccu"
+#define SUN60IW2_GMAC0_BASE    0x04500000ULL
+#define SUN60IW2_GMAC1_BASE    0x04510000ULL
+#define SUN60IW2_GMAC0_BGR     0x141CU
+#define SUN60IW2_GMAC1_BGR     0x142CU
+#define SUN60IW2_GMAC_BGR_ON   (BIT17 | BIT16 | BIT0)
+
+STATIC
+BOOLEAN
+GmacCcuClocked (
+  IN CONST VOID  *Fdt,
+  IN UINT64      Base
+  )
+{
+  INT32   CcuNode;
+  UINT64  CcuBase, CcuSize;
+  UINT32  BgrOffset, Word;
+
+  if (Base == SUN60IW2_GMAC0_BASE) {
+    BgrOffset = SUN60IW2_GMAC0_BGR;
+  } else if (Base == SUN60IW2_GMAC1_BASE) {
+    BgrOffset = SUN60IW2_GMAC1_BGR;
+  } else {
+    return TRUE;
+  }
+
+  CcuNode = AcpiDtFindCompatible (Fdt, SUN60IW2_CCU_COMPAT);
+  if ((CcuNode < 0) || EFI_ERROR (AcpiDtGetReg (Fdt, CcuNode, 0, &CcuBase, &CcuSize)) ||
+      (CcuSize < BgrOffset + sizeof (UINT32)))
+  {
+    return TRUE;
+  }
+
+  Word = MmioRead32 ((UINTN)CcuBase + BgrOffset);
+  return (Word & SUN60IW2_GMAC_BGR_ON) == SUN60IW2_GMAC_BGR_ON;
+}
+
+STATIC
+CONST CHAR8 *
+GmacGetStringProp (
+  IN CONST VOID   *Fdt,
+  IN INT32        Node,
+  IN CONST CHAR8  *Name
+  )
+{
+  CONST CHAR8  *Value;
+  INT32        Length;
+
+  Value = fdt_getprop (Fdt, Node, Name, &Length);
+  if ((Value == NULL) || (Length <= 1) || (Value[Length - 1] != '\0')) {
+    return NULL;
+  }
+
+  return Value;
+}
+
 STATIC
 VOID
 GmacAdd (
@@ -50,9 +106,19 @@ GmacAdd (
   }
 
   if (EFI_ERROR (AcpiDtGetReg (Fdt, Node, 0, &Base, &Size)) ||
-      (Size < 0x1200) || ((Base + Size) > MAX_UINT32))
+      (Size < 0x1200) || (Base > MAX_UINT32) || (Size > MAX_UINT32 - Base))
   {
     DEBUG ((DEBUG_ERROR, "%a: %a: bad reg window\n", __func__, fdt_get_name (Fdt, Node, NULL)));
+    return;
+  }
+
+  //
+  // Reading an unclocked or reset-asserted GMAC MMIO register on sun60i hangs
+  // the bus. Confirm the CCU bus gate and resets are open before probing EQoS.
+  //
+  if (!GmacCcuClocked (Fdt, Base)) {
+    DEBUG ((DEBUG_WARN, "%a: %a: CCU gate/reset off; %a not published\n",
+      __func__, fdt_get_name (Fdt, Node, NULL), Name));
     return;
   }
 
@@ -87,9 +153,9 @@ GmacAdd (
     }
   }
 
-  PhyMode = fdt_getprop (Fdt, Node, "phy-mode", NULL);
+  PhyMode = GmacGetStringProp (Fdt, Node, "phy-mode");
   if (PhyMode == NULL) {
-    PhyMode = fdt_getprop (Fdt, Node, "phy-connection-type", NULL);
+    PhyMode = GmacGetStringProp (Fdt, Node, "phy-connection-type");
   }
   if (PhyMode == NULL) {
     PhyMode = "rgmii";
