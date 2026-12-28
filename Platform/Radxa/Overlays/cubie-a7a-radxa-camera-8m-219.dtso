@@ -10,7 +10,7 @@
 		title = "Enable Radxa Camera 8M 219";
 		compatible = "radxa,cubie-a7a", "radxa,cubie-a7z", "radxa,cubie-a7s";
 		category = "camera";
-		exclusive = "vind0", "csi0", "PE8", "PE9", "PE3", "PE4";
+		exclusive = "vind0", "csi1", "PE8", "PE9", "PE3", "PE4";
 		description = "Enable Radxa Camera 8M IMX219.";
 	};
 

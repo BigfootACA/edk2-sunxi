@@ -24,7 +24,7 @@
 		power-delay-ms = <5>;
 		pio-symbol = "pio";
 		/* Onboard 37.125 MHz XCLK: keep PE5 high-Z and release PE1 PWDN */
-		gpio-seq = <PE 1 0 2  PE 1 1 30>;
+		gpio-seq = <PE 5 2 0  PE 1 0 2  PE 1 1 30>;
 		gpio-cleanup = <PE 1 0 0>;
 		i2c-bus = "twi3";
 		i2c-clock-hz = <100000>;
