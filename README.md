@@ -46,7 +46,7 @@ Legend: ✅ Board-verified on A733 (A7Z / CM-A7) · 🚧 In progress / partially
 | **Storage, PCIe & USB** | `Sun60iUfsGlueDxe`, `DwUfsPhyLib`, `SunxiSmhcDxe`, `SunxiPcieDxe`, `DwUsb3Dxe`, `Sun60iComboPhyDxe`, `InventraUsbDxe`, `TcpciDxe`, `FastbootPlatformDxe` | UFS boot (A7Z), SD/eMMC boot (CM-A7/A7Z; 1.8 V UHS-I/HS200 tuning ongoing), PCIe ECAM + NVMe, DWC3 USB3, MUSB OTG/Fastboot/UMS, Type-C TCPCI | 🚧 | [Status Matrix](docs/en/status/storage-usb-pcie.md) |
 | **Display, Buses, Power & Network** | `Sun60iDisplayDxe`, `DwHdmiLib`, `AxpRegulatorDxe`, `SunxiTwiDxe`, `SunxiPwmDxe`, `SunxiGmacDxe`, `SunxiRtcLib`, `SunxiScpDxe` | DE352 + DW HDMI GOP framebuffer handoff, AXP8191 PMIC regulators, TWI/I2C, PWM, RTC (`ACPI000E`), SCP mailbox, GMAC Ethernet | ✅ | [Status Matrix](docs/en/status/display-peripherals.md) |
 | **Security, OP-TEE, fTPM & Capsule** | `OpteeStmmDxe`, `OpteeRawFsLib`, `Tpm2DeviceLibOpteeCrb`, `SunxiStandaloneMm`, `SunxiBootPackageFmpDeviceLib`, `SecureBootKeys` | OP-TEE BL32, built in by default (StMM persistent NV variables + MS reference fTPM 2.0 CRB verified on A7Z FEL), Secure Boot default keys (no auto-enroll), experimental FMP/ESRT Capsule-on-Disk | 🚧 | [Status Matrix](docs/en/status/security-optee.md) |
-| **Packaging, Flashing & Recovery** | `build.sh`, `sunxi_fd_post.py`, `sunxi_package.py`, `sunxi_media.py`, `flash.sh`, `sunxi_capsule.py`, `tools/fel/` | Automated FD post-processing, TOC1 `boot_package.fex` builder/verifier (3.5 MiB window), raw media & safe offset flasher, USB FEL loader, 78 unit tests | ✅ | [Status Matrix](docs/en/status/tooling-media.md) |
+| **Packaging, Flashing & Recovery** | `build.sh`, `sunxi_fd_post.py`, `sunxi_package.py`, `sunxi_media.py`, `flash.sh`, `sunxi_capsule.py`, `tools/fel/` | Automated FD post-processing, TOC1 `boot_package.fex` builder/verifier (3.5 MiB window), raw media & safe offset flasher, USB FEL loader, host tests | ✅ | [Status Matrix](docs/en/status/tooling-media.md) |
 
 ---
 
@@ -64,7 +64,7 @@ git -C edk2 submodule update --init
 ```
 
 - Default build target is `DEBUG` (`DEBUG` and `RELEASE` share `out/<board>/`).
-- `--skip-vendor` builds only the UEFI FD, standalone `AcpiDtDxe.efi`, and `fmp_version`, leaving existing media images untouched.
+- `--skip-vendor` updates the FD and `fmp_version` while keeping existing boot packages and media images. Run a full build of the same revision before generating a capsule.
 - `--clean` removes `Build/<platform>` and `out/<board>` before rebuilding.
 - `build.sh` automatically applies [patches/](patches/) idempotently (already-applied patches are skipped) and fetches pinned vendor `BOOT0`/`BL31`/`SCP`/`FES1` binaries with strict SHA-256 verification (see [configs/soc/a733.conf](configs/soc/a733.conf)).
 
@@ -78,17 +78,17 @@ Build artifacts are written under `out/<board>/`:
 |---|---|
 | `*_EFI.fd` | AArch64 UEFI Firmware Device image (`u-boot` item inside `boot_package.fex`) |
 | `AcpiDtDxe.efi` | Standalone copy of the DT-to-ACPI generator (also embedded inside the FV) |
-| `fmp_version` | Numeric firmware revision and build identifier (`tools/sunxi_capsule.py version`) |
+| `fmp_version` | The first line gives the numeric revision and build ID. The second records the FD SHA-256 for the capsule tool to check against the boot package. |
 | `boot_package.fex` | TOC1 boot package combining vendor `monitor` (BL31), `scp`, and `*_EFI.fd` |
 | `boot0_*.bin` | Vendor first-stage loader per storage medium (`sdcard`, `ufs`, `spinor`) |
 | `sd.img`, `emmc.img`, `ufs.img`, `spinor.img` | Pre-assembled raw boot-region images |
 | `flash.sh`, `sunxi_media.py`, `sunxi/` | Safe offset media writer and its helper modules (keep together) |
 | `fel/` | [USB FEL RAM loader, serial console, and recovery guide](tools/fel/README.md) |
 
-Run the host unit test suite (78 tests) and output verifiers:
+Run the host tests and verify the build outputs.
 
 ```sh
-python3 -I -m unittest discover -s tools/tests -v
+bash tools/ci/run-host-tests.sh
 out=out/radxa-cubie-a7z
 python3 tools/sunxi_fd_post.py check "$out"/*_EFI.fd
 python3 tools/sunxi_package.py verify "$out/boot_package.fex"
@@ -142,7 +142,7 @@ devicetree/vendor/    Pinned upstream/vendor Device Tree sources (see devicetree
 docs/                 Documentation and bilingual status matrices (en / zh)
 patches/              Ordered patches applied to upstream submodules (edk2, optee_*)
 scripts/              Submodule patch application helpers
-tools/                FD post-processing, TOC1 packaging, media/flash/capsule tools, FEL loader, 78 tests
+tools/                FD post-processing, TOC1 packaging, media/flash/capsule tools, FEL loader, host tests
 build.sh              End-to-end firmware build and media packaging entry point
 ```
 

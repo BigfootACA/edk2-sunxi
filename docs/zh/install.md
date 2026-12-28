@@ -18,7 +18,7 @@
 | `spinor` | `boot0_spinor.bin` | `0` | 第 `512` 扇区（`256 KiB`） | 不超过 Flash 容量（`16 MiB`） |
 
 > [!IMPORTANT]
-> 在 SD / eMMC / UFS 磁盘上建立 GPT 分区表时，首个分区必须从 **>= 16 MiB**（512 字节扇区号 `32768` 及以后）开始，以确保 GPT 分区表头（`0 – 17 KiB`）与所有分区都与固件槽位互不重叠。
+> 在 SD、eMMC 或 UFS 上创建 GPT 时，首个分区应从 **16 MiB** 或更后面开始。512 字节逻辑扇区对应 LBA 32768，4 KiB 逻辑扇区对应 LBA 4096。主分区项数组也必须在 BOOT0 之前结束。例如，512 字节扇区上的 1,024 个 128 字节分区项会与 SD 和 eMMC 的 BOOT0 重叠。
 
 ---
 
@@ -28,7 +28,7 @@
 
 ### 1. 下载或构建固件
 
-从 [edk2-sunxi Releases (`dev`)](https://github.com/BigfootACA/edk2-sunxi/releases/tag/dev) 下载并解压对应开发板的固件包（`edk2-radxa-cubie-a7z-<YY.MM.DD.NN>.7z` 或 `edk2-radxa-cm-a7-<YY.MM.DD.NN>.7z`；每个压缩包均包含完整的 `RELEASE/` 与 `DEBUG/` 子目录，且 `boot_package.fex` 与各 `.img` 镜像已内嵌 OP-TEE BL32），或在本地执行 `./build.sh -d <board> -r RELEASE` 构建。
+从 [edk2-sunxi Releases (`dev`)](https://github.com/BigfootACA/edk2-sunxi/releases/tag/dev) 下载并解压对应开发板的固件包（`edk2-radxa-cubie-a7z-<YY.MM.DD.NN>.7z`、`edk2-radxa-cm-a7-<YY.MM.DD.NN>.7z` 或 `edk2-radxa-cubie-a7a-<YY.MM.DD.NN>.7z`；每个压缩包均包含完整的 `RELEASE/` 与 `DEBUG/` 子目录，且 `boot_package.fex` 与各 `.img` 镜像已内嵌 OP-TEE BL32），或在本地执行 `./build.sh -d <board> -r RELEASE` 构建。
 
 ### 2. 通过 USB FEL 将 `edk2-sunxi` 加载到内存启动
 
@@ -37,11 +37,12 @@
 
 ```sh
 out=out/radxa-cubie-a7z   # 或解压后的 RELEASE/ 目录
-# 若使用解压后的 .7z 发布包，--fd 与 --boot0 路径位于 components/ 子目录下。
+components=$out
+if [ -d "$out/components" ]; then components=$out/components; fi
 python3 "$out/fel/sunxi_fel_boot.py" \
-    --fd "$out/RadxaCubieA7Z_EFI.fd" \
+    --fd "$components/RadxaCubieA7Z_EFI.fd" \
     --fes1 "$out/fel/fes1.bin" \
-    --boot0 "$out/boot0_sdcard.bin" \
+    --boot0 "$components/boot0_sdcard.bin" \
     --monitor "$out/fel/monitor.bin" \
     --scp "$out/fel/scp.bin" \
     --optee "$out/fel/optee.bin" \
@@ -50,6 +51,7 @@ python3 "$out/fel/sunxi_fel_boot.py" \
 ```
 
 - Radxa CM-A7（8 GiB）请改用 `RadxaCMA7_EFI.fd`、CM-A7 的 `boot0_sdcard.bin` 以及 `--dram-mb 8192`。
+- Radxa Cubie A7A（如 12 GiB）请改用 `RadxaCubieA7A_EFI.fd`、A7A 的 `boot0_sdcard.bin` 以及与板载内存匹配的 `--dram-mb 12288`。
 - OP-TEE BL32（StMM + fTPM）默认已构建并随包内嵌（位于 `$out/fel/optee.bin` 且已打入 `boot_package.fex` 与各 `.img` 镜像，详见 [docs/zh/optee.md](optee.md)）；仅测试 `--no-optee` 构建时才需省略 `--optee`。
 - 建议先追加 `--dry-run` 检查输入与命令；完整 FEL 参数说明见 [tools/fel/README.md](../../tools/fel/README.md)。
 
@@ -58,7 +60,7 @@ python3 "$out/fel/sunxi_fel_boot.py" \
 通过 FEL 成功启动 `edk2-sunxi` 后：
 
 1. 在 UEFI 中进入 **USB Storage Device** 模式（开机按热键 `m`、在 UEFI 启动菜单中选择 **USB Storage Device**，或在 UEFI Shell 运行 `UsbStorageDeviceApp`），将板载 UFS / eMMC / SD 映射为主机上的 USB 块设备。
-2. 在 Linux 主机上使用 `flash.sh` 将 `BOOT0` 与 `boot_package.fex` 写入对应槽位（仅写入这两个固件槽位；若有分区与槽位重叠或整盘已挂载，会拒绝写入）：
+2. 在 Linux 主机上用 `flash.sh` 写入 `BOOT0` 与 `boot_package.fex`。默认检查 GPT 主表头和分区项数组的 CRC，若写入区域覆盖分区或 GPT 元数据，脚本会在写入前退出。
 
 ```sh
 sudo bash "$out/flash.sh" ufs /dev/sdX "$out"   # 或替换为 emmc / sd
@@ -72,8 +74,8 @@ sudo bash "$out/flash.sh" ufs /dev/sdX "$out"   # 或替换为 emmc / sd
 
 适用于制作 microSD 启动卡、可移动存储或离线 `.img` 磁盘镜像：
 
-1. 在目标磁盘或原始镜像上创建 GPT 分区表，并将第一个分区起始位置设为 **>= 16 MiB**（第 `32768` 扇区）。
-2. 使用 `flash.sh` 仅写入 `BOOT0` 与 `boot_package.fex` 槽位（同时支持块设备与 `.img` 镜像文件）：
+1. 在目标磁盘或镜像上创建 GPT，首个分区从 16 MiB 或更后面开始。
+2. 在 Linux 主机上用 `flash.sh` 写入 `BOOT0` 与 `boot_package.fex`。默认检查 GPT 主表头和分区项数组的 CRC，若写入区域覆盖分区或 GPT 元数据，脚本会在写入前退出。
 
 ```sh
 bash "$out/flash.sh" sd /path/to/disk-or-image.img "$out"
@@ -84,7 +86,9 @@ bash "$out/flash.sh" sd /path/to/disk-or-image.img "$out"
 也可通过以下命令打印对应介质的精确 `dd` 写入命令：
 
 ```sh
-python3 "$out/sunxi_media.py" layout --media sd --boot0 "$out/boot0_sdcard.bin" --package "$out/boot_package.fex"
+components=$out
+if [ -d "$out/components" ]; then components=$out/components; fi
+python3 "$components/sunxi_media.py" layout --media sd --boot0 "$components/boot0_sdcard.bin" --package "$components/boot_package.fex"
 ```
 
 > [!NOTE]

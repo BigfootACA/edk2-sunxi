@@ -46,7 +46,7 @@
 | **存储、PCIe 与 USB** | `Sun60iUfsGlueDxe`、`DwUfsPhyLib`、`SunxiSmhcDxe`、`SunxiPcieDxe`、`DwUsb3Dxe`、`Sun60iComboPhyDxe`、`InventraUsbDxe`、`TcpciDxe`、`FastbootPlatformDxe` | UFS 启动（A7Z）、SD/eMMC 启动（CM-A7/A7Z；1.8 V UHS-I/HS200 调优中）、PCIe ECAM + NVMe、DWC3 USB3、MUSB OTG/Fastboot/UMS、Type-C TCPCI | 🚧 | [状态矩阵](docs/zh/status/storage-usb-pcie.md) |
 | **显示、总线、电源与网络** | `Sun60iDisplayDxe`、`DwHdmiLib`、`AxpRegulatorDxe`、`SunxiTwiDxe`、`SunxiPwmDxe`、`SunxiGmacDxe`、`SunxiRtcLib`、`SunxiScpDxe` | DE352 + DW HDMI GOP 帧缓冲交接、AXP8191 PMIC 调压器、TWI/I2C、PWM、RTC（`ACPI000E`）、SCP 邮箱、GMAC 以太网 | ✅ | [状态矩阵](docs/zh/status/display-peripherals.md) |
 | **安全、OP-TEE、fTPM 与 Capsule** | `OpteeStmmDxe`、`OpteeRawFsLib`、`Tpm2DeviceLibOpteeCrb`、`SunxiStandaloneMm`、`SunxiBootPackageFmpDeviceLib`、`SecureBootKeys` | OP-TEE BL32（默认内置；StMM 持久 NV 变量 + 微软参考 fTPM 2.0 CRB，A7Z FEL 实测通过）、Secure Boot 默认公钥（不自动登记）、实验性 FMP/ESRT Capsule-on-Disk | 🚧 | [状态矩阵](docs/zh/status/security-optee.md) |
-| **打包、刷写与恢复工具链** | `build.sh`、`sunxi_fd_post.py`、`sunxi_package.py`、`sunxi_media.py`、`flash.sh`、`sunxi_capsule.py`、`tools/fel/` | FD 后处理、TOC1 `boot_package.fex` 打包验签（3.5 MiB 窗口）、原始镜像与安全偏移刷写器、USB FEL 引导器、78 项主机单元测试 | ✅ | [状态矩阵](docs/zh/status/tooling-media.md) |
+| **打包、刷写与恢复工具链** | `build.sh`、`sunxi_fd_post.py`、`sunxi_package.py`、`sunxi_media.py`、`flash.sh`、`sunxi_capsule.py`、`tools/fel/` | FD 后处理、TOC1 `boot_package.fex` 打包验签（3.5 MiB 窗口）、原始镜像与安全偏移刷写器、USB FEL 引导器、主机单元测试 | ✅ | [状态矩阵](docs/zh/status/tooling-media.md) |
 
 ---
 
@@ -64,7 +64,7 @@ git -C edk2 submodule update --init
 ```
 
 - 默认构建模式为 `DEBUG`（`DEBUG` 与 `RELEASE` 共用 `out/<board>/` 输出目录）。
-- `--skip-vendor` 仅编译 UEFI FD、独立 `AcpiDtDxe.efi` 与 `fmp_version`，保留已有介质镜像不动。
+- `--skip-vendor` 更新 FD 和 `fmp_version`，保留旧启动包和介质镜像。生成 Capsule 前请完成同一版本的完整构建。
 - `--clean` 在重编前清空 `Build/<platform>` 与 `out/<board>`。
 - `build.sh` 会幂等应用 [patches/](patches/) 中的子模块补丁（已应用的自动跳过），并在打包阶段按 [configs/soc/a733.conf](configs/soc/a733.conf) 固定哈希拉取校验厂商 `BOOT0`/`BL31`/`SCP`/`FES1`。
 
@@ -78,17 +78,17 @@ git -C edk2 submodule update --init
 |---|---|
 | `*_EFI.fd` | AArch64 UEFI 固件镜像（封装进 `boot_package.fex` 的 `u-boot` 项） |
 | `AcpiDtDxe.efi` | 独立导出的 DT→ACPI 驱动副本（默认已内嵌于固件卷中） |
-| `fmp_version` | 固件数字版本号与构建标识（由 `tools/sunxi_capsule.py version` 生成） |
+| `fmp_version` | 第一行是固件数字版本号和构建标识，第二行是本次 FD 的 SHA-256。Capsule 工具据此检查启动包中的 FD。 |
 | `boot_package.fex` | 含厂商 `monitor`（BL31）、`scp` 与新 `*_EFI.fd` 的 TOC1 启动包 |
 | `boot0_*.bin` | 各启动介质对应的厂商第一阶段加载器（`sdcard`、`ufs`、`spinor`） |
 | `sd.img`、`emmc.img`、`ufs.img`、`spinor.img` | 预拼装的原始启动区镜像 |
 | `flash.sh`、`sunxi_media.py`、`sunxi/` | 安全偏移刷写脚本及依赖包（请保持在同一目录使用） |
 | `fel/` | [USB FEL 内存引导器、串口与救砖说明](tools/fel/README.md) |
 
-运行 78 项主机单元测试与产物一致性校验：
+以下命令可运行主机单元测试并校验构建产物。
 
 ```sh
-python3 -I -m unittest discover -s tools/tests -v
+bash tools/ci/run-host-tests.sh
 out=out/radxa-cubie-a7z
 python3 tools/sunxi_fd_post.py check "$out"/*_EFI.fd
 python3 tools/sunxi_package.py verify "$out/boot_package.fex"
@@ -142,7 +142,7 @@ devicetree/vendor/    固定版本的上游/厂商设备树源码（见 devicetr
 docs/                 技术文档与中英文子系统状态矩阵（en / zh）
 patches/              按序应用到上游子模块的补丁（edk2、optee_*）
 scripts/              子模块补丁应用脚本
-tools/                FD 后处理、TOC1 打包、介质/刷写/Capsule 工具、FEL 引导器与 78 项单测
+tools/                FD 后处理、TOC1 打包、介质/刷写/Capsule 工具、FEL 引导器与主机测试
 build.sh              一站式固件编译与多介质打包入口脚本
 ```
 

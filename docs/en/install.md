@@ -18,7 +18,7 @@ On block media (`sd`, `emmc`, `ufs`), Allwinner's boot ROM and BL31 load firmwar
 | `spinor` | `boot0_spinor.bin` | `0` | Sector `512` (`256 KiB`) | Up to flash size (`16 MiB`) |
 
 > [!IMPORTANT]
-> When partitioning an SD, eMMC, or UFS disk with GPT, start the first partition at **>= 16 MiB** (512-byte sector `32768` or later). This keeps both the GPT header (`0 – 17 KiB`) and all partitions completely outside the firmware slots.
+> Start the first partition at **16 MiB or later** on SD, eMMC and UFS. This is LBA 32768 with 512-byte logical sectors or LBA 4096 with 4 KiB sectors. The primary GPT entry array must also end before BOOT0. For example, 1,024 entries of 128 bytes each on a disk with 512-byte sectors overlap BOOT0 on SD and eMMC.
 
 ---
 
@@ -28,7 +28,7 @@ Use USB FEL when bringing up a blank board, recovering from a broken firmware fl
 
 ### 1. Download or Build Firmware
 
-Download and extract the board archive from [edk2-sunxi Releases (`dev`)](https://github.com/BigfootACA/edk2-sunxi/releases/tag/dev) (e.g. `edk2-radxa-cubie-a7z-<YY.MM.DD.NN>.7z` or `edk2-radxa-cm-a7-<YY.MM.DD.NN>.7z`; each archive contains complete `RELEASE/` and `DEBUG/` subdirectories with OP-TEE BL32 embedded in `boot_package.fex` and all `.img` files), or build locally via `./build.sh -d <board> -r RELEASE`.
+Download and extract the board archive from [edk2-sunxi Releases (`dev`)](https://github.com/BigfootACA/edk2-sunxi/releases/tag/dev) (e.g. `edk2-radxa-cubie-a7z-<YY.MM.DD.NN>.7z`, `edk2-radxa-cm-a7-<YY.MM.DD.NN>.7z`, or `edk2-radxa-cubie-a7a-<YY.MM.DD.NN>.7z`; each archive contains complete `RELEASE/` and `DEBUG/` subdirectories with OP-TEE BL32 embedded in `boot_package.fex` and all `.img` files), or build locally via `./build.sh -d <board> -r RELEASE`.
 
 ### 2. Boot `edk2-sunxi` in RAM over USB FEL
 
@@ -37,11 +37,12 @@ Download and extract the board archive from [edk2-sunxi Releases (`dev`)](https:
 
 ```sh
 out=out/radxa-cubie-a7z   # or extracted RELEASE/ directory
-# When using an extracted .7z archive, pass components/<file> for fd and boot0.
+components=$out
+if [ -d "$out/components" ]; then components=$out/components; fi
 python3 "$out/fel/sunxi_fel_boot.py" \
-    --fd "$out/RadxaCubieA7Z_EFI.fd" \
+    --fd "$components/RadxaCubieA7Z_EFI.fd" \
     --fes1 "$out/fel/fes1.bin" \
-    --boot0 "$out/boot0_sdcard.bin" \
+    --boot0 "$components/boot0_sdcard.bin" \
     --monitor "$out/fel/monitor.bin" \
     --scp "$out/fel/scp.bin" \
     --optee "$out/fel/optee.bin" \
@@ -50,6 +51,7 @@ python3 "$out/fel/sunxi_fel_boot.py" \
 ```
 
 - For Radxa CM-A7 (8 GiB), use `RadxaCMA7_EFI.fd`, CM-A7's `boot0_sdcard.bin`, and `--dram-mb 8192`.
+- For Radxa Cubie A7A (e.g. 12 GiB), use `RadxaCubieA7A_EFI.fd`, A7A's `boot0_sdcard.bin`, and `--dram-mb 12288` (matching your board's DRAM size).
 - OP-TEE BL32 (StMM + fTPM) is built and bundled by default (`$out/fel/optee.bin` and embedded in `boot_package.fex` / `*.img`; see [docs/en/optee.md](optee.md)). Omit `--optee` only when testing a `--no-optee` build.
 - Add `--dry-run` first to verify all paths and commands. See [tools/fel/README.md](../../tools/fel/README.md) for complete FEL options.
 
@@ -58,7 +60,7 @@ python3 "$out/fel/sunxi_fel_boot.py" \
 Once `edk2-sunxi` boots via FEL:
 
 1. Open **USB Storage Device** in UEFI (press hotkey `m` during boot, select **USB Storage Device** in the UEFI Boot Manager, or run `UsbStorageDeviceApp` from the UEFI Shell) and export the target onboard disk (UFS / eMMC / SD) to the host.
-2. On the Linux host, write `BOOT0` and `boot_package.fex` safely to the exported block device using `flash.sh` (it writes only the two firmware slots and leaves the partition table and the partitions intact; a disk with a partition or a mounted file system in the way is refused):
+2. On Linux, use `flash.sh` to write `BOOT0` and `boot_package.fex`. By default, the script checks the primary GPT header and partition array CRCs and stops before writing if either image overlaps a partition or GPT metadata.
 
 ```sh
 sudo bash "$out/flash.sh" ufs /dev/sdX "$out"   # or: emmc / sd
@@ -72,8 +74,8 @@ sudo bash "$out/flash.sh" ufs /dev/sdX "$out"   # or: emmc / sd
 
 When preparing a microSD card, removable drive, or raw `.img` file on a host computer:
 
-1. Create a GPT partition table on the target disk or raw image, starting the first partition at **>= 16 MiB** (sector `32768`).
-2. Write only the `BOOT0` and `boot_package.fex` firmware slots with `flash.sh` (works on both block devices and raw `.img` files):
+1. Create a GPT on the target disk or image. Start the first partition at 16 MiB or later.
+2. On Linux, use `flash.sh` to write `BOOT0` and `boot_package.fex`. By default, the script checks the primary GPT header and partition array CRCs and stops before writing if either image overlaps a partition or GPT metadata.
 
 ```sh
 bash "$out/flash.sh" sd /path/to/disk-or-image.img "$out"
@@ -82,7 +84,9 @@ bash "$out/flash.sh" sd /path/to/disk-or-image.img "$out"
 Each release archive contains `RELEASE/` and `DEBUG/` directories with directly `dd`-flashable media images (`sd.img`, `emmc.img`, `ufs.img`, `spinor.img`), `flash.sh`, `fel/`, and a `components/` subfolder holding non-`dd` binaries (`*_EFI.fd`, `boot0_*.bin`, `boot_package.fex`, `optee.bin`, `AcpiDtDxe.efi`). `flash.sh` automatically locates files in either the root or `components/`.
 
 ```sh
-python3 "$out/sunxi_media.py" layout --media sd --boot0 "$out/boot0_sdcard.bin" --package "$out/boot_package.fex"
+components=$out
+if [ -d "$out/components" ]; then components=$out/components; fi
+python3 "$components/sunxi_media.py" layout --media sd --boot0 "$components/boot0_sdcard.bin" --package "$components/boot_package.fex"
 ```
 
 > [!NOTE]

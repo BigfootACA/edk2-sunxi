@@ -11,7 +11,9 @@ trusted application and an EDK II StandaloneMM (StMM) image for UEFI
 variables.
 
 The [A7Z device tree](../../Platform/Radxa/CubieA7Z/DeviceTree/radxa-cubie-a7z-uefi.dts)
-uses a 512 KiB raw area on UFS LU0, from 15.5 MiB inclusive to 16 MiB
+and [Cubie A7A device tree](../../Platform/Radxa/CubieA7A/DeviceTree/radxa-cubie-a7a-uefi.dts)
+use a 512 KiB raw area on UFS LU0 (and [CM-A7](../../Platform/Radxa/CMA7/DeviceTree/radxa-cm-a7-uefi.dts)
+on eMMC `sdc2`), from 15.5 MiB inclusive to 16 MiB
 exclusive. Verify the layout before running this configuration. The
 storage uses the OP-TEE REE file system without RPMB rollback protection.
 Changing or clearing it can affect TPM identity and stored variables.
